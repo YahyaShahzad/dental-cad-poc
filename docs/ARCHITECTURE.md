@@ -129,6 +129,9 @@ Export (POST /exports) → task export → zip bundle → export_file row → us
 | `AnalysisController` routes (`/cases/{id}/analysis`, `/jobs/{id}/result`) | Starting and reading analysis jobs; could instead live in JobController | `api/routers/analysis.py` |
 | `ReviewController` (dentist link) | Prototype S11; stub only | `api/routers/review.py` |
 | Redis | Celery broker/result backend (selected stack) | Compose |
+| `BoundaryRefiner` (inside `LabelPostprocessor`) | Geometry-aware refinement of tooth boundaries on the original mesh (graph cut); approved 2026-12-15, on by default, raw and unrefined labels kept (SEGMENTATION_TRANSFER.md §4) | `ai_engine/dental_ai/refine.py` |
+| `PredictionTransfer` implemented | Closest-triangle transfer with probabilities, source triangle, distance and margin; nearest-centroid kept as baseline (SEGMENTATION_TRANSFER.md §3) | `ai_engine/dental_ai/transfer.py` |
+| `MeasurementQuality` | Measurement-specific quality (segmentation, mesh, anatomy, units, stability) for the dimensions engine; approved 2026-12-15, to be built in Phase 5 of the improvement plan (PHASE1_AUDIT.md §4) | `ai_engine/dental_ai/analysis/` |
 
 Not added: microservices, message buses, websockets, a separate model server. ➕ An LLM is called by the report task only, through `ReportWriter` (ANALYSIS_METHODS §6; provider open), with the deterministic template as fallback.
 

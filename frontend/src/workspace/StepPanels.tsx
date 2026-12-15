@@ -12,6 +12,10 @@ const Check = ({ ok = true, children }: { ok?: boolean; children: React.ReactNod
 const STEP_LABEL: Record<string, string> = {
   base_removal: 'Flat base removed before inference', connected_component_cleanup: 'Connected-component clean-up',
   smooth_probs: 'Probability smoothing', smooth_labels: 'Label smoothing', split_incisors: 'Central incisors split',
+  transfer_closest_triangle: 'Labels transferred by closest simplified triangle',
+  transfer_closest_triangle_excluded_to_gum: 'Labels transferred by closest simplified triangle; removed base set to gum',
+  transfer_nearest_centroid_excluded_to_gum: 'Labels transferred by nearest centroid; removed base set to gum',
+  boundary_refinement: 'Tooth boundaries refined on the original mesh (graph cut)',
 }
 const stepLabel = (s: string) => STEP_LABEL[s] ?? (s.startsWith('min_faces') ? `Regions under ${s.split('<')[1] ?? 100} faces → gum` : s.startsWith('low') ? `Low-confidence faces → gum (${s})` : s)
 

@@ -230,6 +230,7 @@ def run_chain(job_ids: list[str]) -> None:
                     log.error("analysis setup failed: %s", traceback.format_exc())
                     setup_error = f"could not load the segmented scan ({type(e).__name__}: {e})"
             for job in jobs:
+                db.refresh(job)  # sessions keep objects after commit; the Stop button may have cancelled this job
                 if job.status != "queued":
                     continue
                 if job.type == dimensions_service.MODULE:
@@ -242,7 +243,9 @@ def run_chain(job_ids: list[str]) -> None:
                         case_service.refresh_status(db, case)
                         db.commit()
                     continue
-                job_queue.set_status(db, job, "running")
+                if not job_queue.set_status(db, job, "running"):  # stopped by the user while queued
+                    db.commit()
+                    continue
                 case_service.refresh_status(db, case)
                 db.commit()
                 try:
@@ -280,11 +283,14 @@ def run_chain(job_ids: list[str]) -> None:
                 case_service.refresh_status(db, case)
                 db.commit()
         failed = [j.type for j in jobs if j.status == "failed"]
+        stopped = [j.type for j in jobs if j.status == "cancelled" and j.error == job_queue.STOPPED_BY_USER]
         audit_service.record(db, lab_id=case.lab_id, case_id=case.case_id, entity_type="case",
                              entity_id=case.case_id, user=None,
-                             action="Analysis completed" + (f" ({', '.join(failed)} failed)" if failed else ""))
+                             action="Analysis completed" + (f" ({', '.join(failed)} failed)" if failed else "")
+                             + (f" ({', '.join(stopped)} stopped by the user)" if stopped else ""))
         notification_service.notify_lab(db, case.lab_id, f"Case #{case.case_number}: analysis of tooth "
-                                        f"{case.target_fdi} finished" + (" with errors." if failed else "."))
+                                        f"{case.target_fdi} " + ("stopped." if stopped else
+                                                                 "finished with errors." if failed else "finished."))
         db.commit()
 
 

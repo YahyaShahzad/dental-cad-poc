@@ -79,6 +79,8 @@ export const httpApi: Api = {
 
   getJob: id => call('GET', `/jobs/${id}`),
   retryJob: id => call('POST', `/jobs/${id}/retry`),
+  // As built: → {stopped: JobSummary[], case}
+  stopCase: id => call('POST', `/cases/${id}/stop`).then(() => undefined),
   listNotifications: () => call('GET', '/notifications'),
   markNotificationRead: id => call('POST', `/notifications/${id}/read`),
 
@@ -132,9 +134,16 @@ export const httpApi: Api = {
   auditFilters: () => call('GET', '/admin/audit/filters'),
   getWorkers: () => call('GET', '/system/workers'),
 
-  getMaterialRules: () => call('GET', '/platform/material-rules'),
+  // As built: the stub returns {material, min_thickness, cement_gap: null, contact_tolerance: null, source}
+  getMaterialRules: () => call<any[]>('GET', '/platform/material-rules').then(rs => rs.map(r => ({
+    material: r.material, source: r.source ?? '',
+    min_thickness_mm: r.min_thickness_mm ?? r.min_thickness ?? null,
+    cement_gap_mm: r.cement_gap_mm ?? r.cement_gap ?? null,
+    contact_tol_mm: r.contact_tol_mm ?? r.contact_tolerance ?? null,
+  }))),
   saveMaterialRules: rules => call('PUT', '/platform/material-rules', { rules }),
-  getTemplates: () => call('GET', '/platform/templates'),
+  // As built: the stub returns [{template_id, fdi, mesh_key}]
+  getTemplates: () => call<any[]>('GET', '/platform/templates').then(ts => ts.map(t => (typeof t === 'string' ? t : `FDI ${t.fdi}`))),
   updateTemplates: () => call('POST', '/platform/templates', {}),
 
   getReview: token => call('GET', `/review/${token}`),

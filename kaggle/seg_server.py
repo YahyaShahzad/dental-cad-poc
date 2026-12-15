@@ -11,8 +11,9 @@ results stay in memory and are dropped after the result is fetched (or after 1 h
 Protocol (each request is short, so tunnel request timeouts do not matter):
   GET  /health            -> {"ok", "model_version", "device", "gpu", "torch", "busy", "queued"}
   POST /jobs              body: .npz with V (n,3 float64), F (m,3 int64), jaw (str) -> {"id"}
-  GET  /jobs/<id>         -> {"status": queued|running|done|failed, "passes", "error"}
+  GET  /jobs/<id>         -> {"status": queued|running|done|failed|cancelled, "passes", "error"}
   GET  /jobs/<id>/result  -> .npz: labels, labels_raw, confidence, excluded, meta_json (teeth, summary, ...)
+  DELETE /jobs/<id>       -> drops a queued job, stops a running one at its next model pass (Stop button)
 
 Usage: REMOTE_SEG_TOKEN=... python seg_server.py --ckpt epoch=35-step=21104.ckpt --engine ai_engine --port 8765
 Standard library only, besides what ai_engine itself needs.
@@ -49,7 +50,7 @@ class State:
     def gc(self):
         now = time.time()
         with self.lock:
-            for k in [k for k, j in self.jobs.items() if j["status"] in ("done", "failed") and now - j["ended"] > KEEP_S]:
+            for k in [k for k, j in self.jobs.items() if j["status"] in ("done", "failed", "cancelled") and now - j["ended"] > KEEP_S]:
                 del self.jobs[k]
 
 
@@ -61,13 +62,21 @@ def _json_default(o):
     return str(o)
 
 
+class Cancelled(Exception):
+    """DELETE /jobs/<id> arrived while the job was running (the lab pressed Stop)."""
+
+
 def run_one(state: State, job: dict):
     from dental_ai.io import Scan, faces_hash
     from dental_ai.pipeline import Options, run_segmentation
     model = state.model
     V, F, jaw = job.pop("V"), job.pop("F"), job["jaw"]
     start = model.forward_passes
-    model.on_pass = lambda n: job.__setitem__("passes", n - start)
+    def on_pass(n):
+        job["passes"] = n - start
+        if job.get("cancel"):
+            raise Cancelled()
+    model.on_pass = on_pass
     try:
         res = run_segmentation(Scan(V=V, F=F), jaw, model, Options())
     finally:
@@ -78,8 +87,10 @@ def run_one(state: State, job: dict):
             "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
             "torch": torch.__version__}
     buf = io.BytesIO()
+    extra = {k: getattr(res, k) for k in ("labels_clean", "labels_baseline", "probs16", "transfer_src",
+                                          "transfer_dist", "margin") if getattr(res, k, None) is not None}
     np.savez_compressed(buf, labels=res.labels, labels_raw=res.labels_raw, confidence=res.confidence,
-                        excluded=res.excluded, meta_json=np.frombuffer(
+                        excluded=res.excluded, **extra, meta_json=np.frombuffer(
                             json.dumps(meta, default=_json_default).encode(), dtype=np.uint8))
     return buf.getvalue()
 
@@ -87,12 +98,19 @@ def run_one(state: State, job: dict):
 def worker_loop(state: State):
     while True:
         job = state.q.get()
+        if job.get("cancel"):  # dropped while queued
+            job.pop("V", None), job.pop("F", None)
+            job["status"], job["ended"] = "cancelled", time.time()
+            continue
         job["status"], job["started"] = "running", time.time()
         log.info("job %s: %s jaw, %d faces", job["id"], job["jaw"], len(job["F"]))
         try:
             job["result"] = run_one(state, job)
             job["status"] = "done"
             log.info("job %s done in %.1f s", job["id"], time.time() - job["started"])
+        except Cancelled:
+            log.info("job %s cancelled after %d passes", job["id"], job.get("passes", 0))
+            job["status"] = "cancelled"
         except Exception as e:
             log.error("job %s failed:\n%s", job["id"], traceback.format_exc())
             job["status"], job["error"] = "failed", f"{type(e).__name__}: {e}"[:500]
@@ -176,6 +194,22 @@ def make_handler(state: State):
                 state.jobs[job["id"]] = job
             state.q.put(job)
             self._json(202, {"id": job["id"]})
+
+        def do_DELETE(self):
+            if not self._authorised():
+                return
+            parts = [p for p in self.path.split("?")[0].split("/") if p]
+            if len(parts) != 2 or parts[0] != "jobs":
+                return self._json(404, {"error": "not found"})
+            with state.lock:
+                job = state.jobs.get(parts[1])
+                if job is None:
+                    return self._json(404, {"error": "unknown job"})
+                if job["status"] in ("queued", "running"):
+                    job["cancel"] = True
+                    if job["status"] == "queued":
+                        job["status"], job["ended"] = "cancelled", time.time()
+            self._json(200, {"id": job["id"], "status": job["status"]})
 
     return H
 

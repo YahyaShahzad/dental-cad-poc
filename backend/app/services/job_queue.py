@@ -48,7 +48,19 @@ def params(job: Job) -> dict:
     return get_storage().get_json_or_none(job_params_key(job.job_id)) or {}
 
 
-def set_status(db: Session, job: Job, status: str, error: str | None = None) -> None:
+STOPPED_BY_USER = "Stopped by the user"
+ACTIVE = ("queued", "running")
+
+
+def set_status(db: Session, job: Job, status: str, error: str | None = None) -> bool:
+    """Returns False, and changes nothing, when the job was cancelled (stopped by the user) in the database: a worker
+    that finishes or fails afterwards must not overwrite the stop. The row is locked until the caller commits."""
+    if status != "cancelled" and job.job_id is not None:
+        with db.no_autoflush:
+            current = db.execute(select(Job.status).where(Job.job_id == job.job_id).with_for_update()).scalar()
+        if current == "cancelled":
+            job.status = "cancelled"
+            return False
     now = datetime.now(UTC)
     if status == "running":
         job.started_at = now
@@ -60,6 +72,23 @@ def set_status(db: Session, job: Job, status: str, error: str | None = None) -> 
     job.status = status
     if error is not None:
         job.error = error[:2000]
+    return True
+
+
+def is_cancelled(db: Session, job_id) -> bool:
+    """Reads the committed status (the in-memory row can be stale: sessions keep objects after commit)."""
+    return db.execute(select(Job.status).where(Job.job_id == job_id)).scalar() == "cancelled"
+
+
+def stop_case(db: Session, case_id) -> list[Job]:
+    """Cancels every queued or running job of a case. Workers see the cancelled status and stop: queued jobs are
+    skipped, local segmentation stops at its next model pass, remote segmentation asks the GPU server to drop the job,
+    and a step that finishes anyway cannot overwrite the status (set_status). Results already stored are kept."""
+    jobs = list(db.scalars(select(Job).where(Job.case_id == case_id, Job.status.in_(ACTIVE))
+                           .with_for_update().execution_options(populate_existing=True)))
+    for j in jobs:
+        set_status(db, j, "cancelled", STOPPED_BY_USER)
+    return jobs
 
 
 def retry(db: Session, job: Job) -> Job:

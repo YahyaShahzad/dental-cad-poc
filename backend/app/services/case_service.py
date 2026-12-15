@@ -187,9 +187,13 @@ def derive_status(case: Case, jobs: list[Job]) -> tuple[str, str | None]:
     for j in seg:
         if j.status == "failed":
             return "failed", j.error or "segmentation failed"
+        if j.status == "cancelled":  # stopped by the user: shown as failed with the Retry action
+            return "failed", j.error or "segmentation stopped"
     margin = latest.get(("margin", None))
     if margin and margin.status == "failed":
         return "failed", margin.error or "margin not found"
+    if margin and margin.status == "cancelled":
+        return "failed", margin.error or "margin detection stopped"
     active = [j for j in latest.values() if j.status in ("queued", "running")]
     if seg and all(j.status == "succeeded" for j in seg):
         return ("processing", None) if any(j.status == "running" for j in active) else ("ready_for_review", None)
@@ -225,13 +229,16 @@ def updated_at(case: Case):
 def summary(case: Case) -> dict:
     status, reason = derive_status(case, list(case.jobs))
     latest = latest_by_key(list(case.jobs))
-    failed = [j for j in latest.values() if j.status == "failed"]
+    failed = [j for j in latest.values() if j.status == "failed" or (
+        j.status == "cancelled" and j.type in ("segmentation", "margin"))]
+    failed.sort(key=lambda j: j.type != "segmentation")  # retry segmentation first: analysis needs it
     action = "open" if status in ("ready_for_review", "dentist_approval", "exported") else (
         "retry" if status == "failed" else None)
     return {"case_id": str(case.case_id), "case_number": case.case_number, "target_fdi": case.target_fdi,
             "material": case.material, "restoration": case.restoration, "shade": case.shade, "status": status,
             "status_reason": reason, "created_at": case.created_at, "updated_at": updated_at(case),
-            "action": action, "retry_job_id": str(failed[0].job_id) if action == "retry" and failed else None}
+            "action": action, "retry_job_id": str(failed[0].job_id) if action == "retry" and failed else None,
+            "can_stop": any(j.status in job_queue.ACTIVE for j in case.jobs)}
 
 
 def detail(db: Session, case: Case) -> dict:

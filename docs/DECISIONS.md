@@ -80,3 +80,14 @@ Person asked to connect the project to Kaggle so segmentation runs on a free Kag
 ## 2026-12-13 Git repository
 
 - The code goes into a GitHub repository so team members can clone it. `.gitignore` keeps out `.env`, the checkpoint (`*.ckpt`), all scans (`*.stl`, `*.ply`, `*.obj`, `models/`, `samples/`), caches, `node_modules`, `dist` and `kaggle/dental_gpu_code.zip`. Teammates get the checkpoint and scans from a shared Drive folder (README "Getting started for teammates").
+
+## 2026-12-15 Segmentation transfer and boundary refinement (person approved in the thread)
+
+- Working base is `fabihamulla/poc_cad`. Phase 1 audit: `docs/PHASE1_AUDIT.md`.
+- Approved: boundary refinement **on by default**, raw labels kept, step recorded and shown; new classes
+  `BoundaryRefiner` and `MeasurementQuality` added to ARCHITECTURE §8.
+- Implemented (reversible): index-tracked base removal (excluded faces are gum in every label variant),
+  closest-triangle transfer with probabilities / source triangle / distance / margin, graph-cut refinement.
+  Historical nearest-centroid labels are still produced (`labels_baseline.u8`) and used by the parity script.
+  Details and measured comparison: `docs/SEGMENTATION_TRANSFER.md`. No new dependency (scipy max-flow).
+- Not committed until the person has checked it on the PC.

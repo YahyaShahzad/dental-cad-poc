@@ -85,6 +85,8 @@ export interface Case {
   latest_design: DesignRef | null
   action?: 'open' | 'retry' | null
   retry_job_id?: string | null
+  /** As built: true while any job of the case is queued or running (POST /cases/{id}/stop). */
+  can_stop?: boolean
   /** ➕ API note: step 2 is enabled only after the target is confirmed (UI_SPECIFICATION §2). */
   target_confirmed?: boolean
 }
@@ -102,6 +104,7 @@ export interface CaseSummary {
   updated_at: string
   action: 'open' | 'retry' | null
   retry_job_id: string | null
+  can_stop?: boolean
 }
 
 export interface SegmentationFlags {
@@ -187,7 +190,7 @@ export interface Usage {
 }
 export interface AuditEntry { audit_id: string; at: string; case_number: number | null; case_id: string | null; actor: string; user_id?: string | null; action: string; entity_type?: string }
 export interface AuditFilters { cases: { case_id: string; case_number: number }[]; users: { user_id: string; display_name: string }[] }
-export interface MaterialRule { material: string; min_thickness_mm: number; cement_gap_mm: number; contact_tol_mm: number; source: string }
+export interface MaterialRule { material: string; min_thickness_mm: number | null; cement_gap_mm: number | null; contact_tol_mm: number | null; source: string }
 export interface Notification { notification_id: string; text: string; read_at: string | null; created_at: string; case_id?: string }
 export interface ExportFile { name: string; url: string; size: number }
 export interface ExportResult { export_id: string; files: ExportFile[] }

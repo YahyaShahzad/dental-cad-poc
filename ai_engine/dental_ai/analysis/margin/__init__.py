@@ -43,6 +43,35 @@ def _from_gum_line(arch, fdi, gum_ids, rg, axis, inputs, params) -> dict:
     return result("low_confidence", values, reason, inputs=inputs, parameters=params)
 
 
+GROOVE = True           # no visible finish-line edge: estimate the margin at the tooth-gum groove floor (2026-12-15)
+
+
+def _from_groove(arch, fdi, gv, rg, axis, inputs, params) -> dict:
+    """Margin at the groove floor (ridge.detect_groove): an estimate, never 'measured'; the reason says why."""
+    values = spline.build_margin(gv.points, gv.region, axis, reference=gv.all_candidates)
+    edge_cov = 0.0 if rg is None else rg.coverage
+    edge_txt = (f"edge found in {edge_cov:.0%} of the outline" if rg is None or rg.contrast >= ridge_mod.MIN_CONTRAST
+                else f"no clear edge, curvature contrast {rg.contrast:.2f}")
+    values.update(fdi=fdi, coverage=round(gv.coverage, 3), curvature_contrast=round(gv.contrast, 2),
+                  axis=np.round(axis, 5).tolist(), edited_by_user=False, ridge=gv.stats, source="groove_floor",
+                  edge_coverage=round(edge_cov, 3), candidates=np.round(gv.all_candidates, 3).tolist())
+    reason = (f"no finish-line edge visible above the gum ({edge_txt}); margin "
+              f"estimated at the floor of the tooth-gum groove (clear groove in {gv.coverage:.0%} of the outline). "
+              "Check it and edit if the finish line is elsewhere")
+    status = "estimated" if gv.coverage >= ridge_mod.LOW_COVERAGE else "low_confidence"
+    issues = quality(arch, fdi)
+    if values["checks"]["self_intersection"]:
+        issues.append("margin curve self-intersects")
+        status = "low_confidence"
+    if issues:
+        reason += "; " + "; ".join(issues)
+    return result(status, values, reason, inputs=inputs, parameters=params | {"groove": {
+        "lateral_in_mm": ridge_mod.GROOVE_LATERAL_IN_MM, "lateral_out_mm": ridge_mod.GROOVE_LATERAL_OUT_MM,
+        "down_mm": ridge_mod.GROOVE_DOWN_MM, "up_mm": ridge_mod.GROOVE_UP_MM,
+        "max_jump_mm": ridge_mod.GROOVE_MAX_JUMP_MM, "min_concavity": ridge_mod.GROOVE_MIN_CONCAVITY,
+        "min_coverage": ridge_mod.GROOVE_MIN_COVERAGE}})
+
+
 def parameters() -> dict:
     return {"band_mm": ridge_mod.BAND_MM, "max_from_gumline_mm": ridge_mod.MAX_FROM_GUMLINE_MM,
             "curvature_percentile": ridge_mod.PERCENTILE, "min_cluster_mm": ridge_mod.MIN_CLUSTER_MM,
@@ -64,6 +93,11 @@ def detect(arch: Arch, fdi: int, gum_vertex_ids, axis=None, inputs: dict | None 
     axis = np.asarray(axis, float) if axis is not None else long_axis(tooth, occlusal_axis(arch))
     gum_vertex_ids = cervical_gum_ids(arch, fdi, gum_vertex_ids, axis)
     rg = ridge_mod.detect(faces, arch.V, arch.F, arch.labels, np.asarray(gum_vertex_ids), axis)
+    no_edge = rg is None or rg.coverage < ridge_mod.MIN_COVERAGE or rg.contrast < ridge_mod.MIN_CONTRAST
+    if no_edge and GROOVE:   # no clear finish-line edge: a clear groove floor is the better estimate
+        gv = ridge_mod.detect_groove(faces, arch.V, arch.F, arch.labels, np.asarray(gum_vertex_ids), axis)
+        if gv is not None and gv.coverage >= ridge_mod.GROOVE_MIN_COVERAGE:
+            return _from_groove(arch, fdi, gv, rg, axis, inputs, params), gv
     if (rg is None or rg.coverage < ridge_mod.MIN_COVERAGE) and FALLBACK == "gum_line" and rg is not None:
         return _from_gum_line(arch, fdi, np.asarray(gum_vertex_ids), rg, axis, inputs, params), rg
     if rg is None or rg.coverage < ridge_mod.MIN_COVERAGE:

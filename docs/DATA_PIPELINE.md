@@ -147,6 +147,9 @@ Class 0 = gum. The two are consistent. Note: upstream `_teeth_labels` names (`l_
 - Simplified mesh and orientation matrix are intermediate only (stored for debugging, not used for measurement).
 - All measurements (gum line, margin, contacts, insertion axis, undercut) are computed on the **original** mesh in **scanner coordinates (mm)**.
 
+- 2026-12-15: transfer is by closest simplified triangle, excluded faces are tracked by index and set to gum,
+  and boundaries are refined on the original mesh: see SEGMENTATION_TRANSFER.md.
+
 ## 8. Ground truth
 
 - Normal inference never reads labels; `process_mesh` is given zeros, as in the notebook.
@@ -158,7 +161,13 @@ Class 0 = gum. The two are consistent. Note: upstream `_teeth_labels` names (`l_
 cases/{case_id}/scans/{scan_id}/original.{stl|ply|obj}
 cases/{case_id}/scans/{scan_id}/metadata.json
 jobs/{job_id}/seg/labels_raw.u8        # uint8 per original face
-jobs/{job_id}/seg/labels.u8            # after recorded clean-up
+jobs/{job_id}/seg/labels.u8            # after recorded clean-up (+ boundary refinement, 2026-12-15)
+jobs/{job_id}/seg/labels_clean.u8      # clean-up without refinement          (2026-12-15)
+jobs/{job_id}/seg/labels_baseline.u8   # historical nearest-centroid transfer (2026-12-15)
+jobs/{job_id}/seg/probs16.f16          # simplified-mesh probabilities n16 x 17 (2026-12-15)
+jobs/{job_id}/seg/transfer_src.i32     # source simplified triangle per original face (2026-12-15)
+jobs/{job_id}/seg/transfer_dist.f32    # closest-point distance, native units (2026-12-15)
+jobs/{job_id}/seg/margin.f16           # top-1 minus top-2 probability (2026-12-15)
 jobs/{job_id}/seg/confidence.f16       # float16 per original face
 jobs/{job_id}/seg/excluded.bitmask     # faces removed by base removal
 jobs/{job_id}/seg/summary.json         # model_version, seed, M, flags, per-tooth table

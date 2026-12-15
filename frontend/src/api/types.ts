@@ -34,6 +34,8 @@ export interface Api {
   // JobController
   getJob(jobId: string): Promise<JobSummary>
   retryJob(jobId: string): Promise<JobSummary>
+  /** Stops the case's queued and running jobs; they can be retried. */
+  stopCase(caseId: string): Promise<void>
   listNotifications(): Promise<Notification[]>
   markNotificationRead(id: string): Promise<void>
   // Segmentation outputs

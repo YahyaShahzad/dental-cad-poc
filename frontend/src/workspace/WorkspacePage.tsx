@@ -107,7 +107,8 @@ function CaseWorkspace({ id }: { id: string }) {
   else if (dimensions.loading) dimensionMessage = 'Checking analysis…'
   else if (dimensionStatus === 'queued') dimensionMessage = 'Dimensions queued.'
   else if (dimensionStatus === 'running') dimensionMessage = 'Measuring the selected tooth…'
-  else if (dimensionStatus === 'cancelled') dimensionMessage = 'This analysis was superseded.'
+  else if (dimensionStatus === 'cancelled') dimensionMessage = dimensions.entry?.job.error === 'Stopped by the user'
+    ? 'This analysis was stopped.' : 'This analysis was superseded.'
   else if (currentResult && !correctVariant) dimensionMessage = `The saved result uses ${currentResult.inputs.label_variant} labels. Calculate dimensions for ${variant} labels.`
   else if (dimensionStatus === 'failed') dimensionMessage = 'Dimensions analysis failed.'
   else if (result?.status === 'unavailable') dimensionMessage = 'Dimensions unavailable for this tooth.'
@@ -234,7 +235,17 @@ function CaseWorkspace({ id }: { id: string }) {
 
   const progress = segJob?.progress
   const running = segJob?.status === 'queued' || segJob?.status === 'running'
-  const segFailed = segJob?.status === 'failed'
+  const segFailed = segJob?.status === 'failed' || segJob?.status === 'cancelled'
+  const stopCase = async () => {
+    if (!window.confirm(`Stop case #${c.case_number}? Running segmentation or analysis is stopped; you can retry it later.`)) return
+    await act(() => api.stopCase(c.case_id), 'Case stopped. Use Retry to run it again.')
+    kase.reload()
+  }
+  const retry = async () => {
+    if (!c.retry_job_id) return
+    await act(() => api.retryJob(c.retry_job_id!), 'Queued again.')
+    kase.reload()
+  }
   const scale = measure.scanId && measure.scanId === currentResult?.inputs.scan_id
     ? currentResult.inputs.units.millimetres_per_native_unit : null
   const manualDistance = measure.distance === null ? '—'
@@ -263,16 +274,23 @@ function CaseWorkspace({ id }: { id: string }) {
             <button className="btn-link btn" onClick={() => setMeasure(EMPTY_MEASUREMENT)}>Done</button>
           </div>
           <StatusTracker status={c.status} />
+          {c.can_stop && !running && <Button size="sm" onClick={stopCase} title="Stop the running analysis">Stop</Button>}
         </div>
         {(running || !scans || scanError || segFailed) && (
           <div className="viewer-msg">
             {scanError ? <Alert kind="red">{scanError}</Alert>
-              : segFailed ? <Alert kind="red">Segmentation failed: {segJob.error ?? c.status_reason ?? 'unknown error'}</Alert>
+              : segFailed ? (
+                <div className="run-card">
+                  <Alert kind="red">Segmentation {segJob.status === 'cancelled' ? 'stopped' : 'failed'}: {segJob.error ?? c.status_reason ?? 'unknown error'}</Alert>
+                  {c.retry_job_id && <Button onClick={retry}>Retry</Button>}
+                </div>
+              )
               : running ? (
                 <div className="run-card">
                   <b>{STAGE[progress?.stage ?? (c.status === 'queued' ? 'waiting_for_gpu' : 'segmenting')] ?? progress?.stage}</b>
                   <ProgressBar value={progress?.fraction ?? (c.status === 'queued' ? 0 : 0.1)} />
                   <span className="caption">The case opens for review when segmentation is done.</span>
+                  {c.can_stop && <Button onClick={stopCase}>Stop</Button>}
                 </div>
               ) : <Spinner label="Loading scans…" />}
           </div>

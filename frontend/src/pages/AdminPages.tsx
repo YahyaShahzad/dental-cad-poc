@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { api } from '../api'
 import { useSession } from '../app/session'
-import { Button, Card, Field, NotInPoc, PageTitle, Pill, Spinner, useAction, useLoad } from '../components/ui'
+import { Alert, Button, Card, Field, NotInPoc, PageTitle, Pill, Spinner, useAction, useLoad } from '../components/ui'
 import type { MaterialRule, Role } from '../types/api'
 import './pages.css'
 
@@ -19,7 +19,8 @@ export function UsersPage() {
         <table className="data-table users-table">
           <thead><tr><th>Name</th><th>Role</th><th aria-label="Actions" /></tr></thead>
           <tbody>
-            {!users.data && <tr><td colSpan={3}><Spinner /></td></tr>}
+            {!users.data && !users.error && <tr><td colSpan={3}><Spinner /></td></tr>}
+            {users.error && <tr><td colSpan={3}><LoadError e={users.error} /></td></tr>}
             {users.data?.map(u => {
               const self = u.is_self ?? u.user_id === user?.user_id
               return (
@@ -70,6 +71,13 @@ const PLANS = [
   { name: 'Enterprise', allowance: 'Custom allowance' },
 ]
 
+function LoadError({ e }: { e: Error }) {
+  const forbidden = (e as { status?: number }).status === 403
+  return <Alert kind="red">{forbidden
+    ? 'This page needs a different role. Sign in with the matching account (or pick the role in the header) and try again.'
+    : `Could not load: ${e.message}`}</Alert>
+}
+
 /** S8 DashboardPage.changePlan (stub: POST /usage/plan returns 501). */
 export function PlanPage() {
   const act = useAction()
@@ -118,7 +126,8 @@ export function AuditPage() {
         <table className="data-table audit-table">
           <thead><tr><th style={{ width: 142 }}>Time</th><th style={{ width: 160 }}>Case</th><th style={{ width: 249 }}>Actor</th><th>Action</th></tr></thead>
           <tbody>
-            {!log.data && <tr><td colSpan={4}><Spinner /></td></tr>}
+            {!log.data && !log.error && <tr><td colSpan={4}><Spinner /></td></tr>}
+            {log.error && <tr><td colSpan={4}><LoadError e={log.error} /></td></tr>}
             {log.data?.length === 0 && <tr><td colSpan={4} className="muted">No entries match these filters.</td></tr>}
             {log.data?.map(e => (
               <tr key={e.audit_id}><td title={new Date(e.at).toLocaleString()}>{fmt(e.at)}</td><td>{e.case_number ? `#${e.case_number}` : '—'}</td><td>{e.actor}</td><td>{e.action}</td></tr>
@@ -137,7 +146,10 @@ export function PlatformRulesPage() {
   const rules = useLoad(() => api.getMaterialRules(), [])
   const templates = useLoad(() => api.getTemplates(), [])
   const [edit, setEdit] = useState<Record<string, string>>({})
-  const val = (r: MaterialRule, k: keyof MaterialRule) => edit[`${r.material}.${k}`] ?? `${(r[k] as number).toFixed(2)} mm`
+  const val = (r: MaterialRule, k: keyof MaterialRule) => {
+    const v = r[k]
+    return edit[`${r.material}.${k}`] ?? (typeof v === 'number' && Number.isFinite(v) ? `${v.toFixed(2)} mm` : '—')
+  }
   return (
     <div className="page">
       <PageTitle>Templates &amp; material rules</PageTitle>
@@ -145,7 +157,8 @@ export function PlatformRulesPage() {
         <table className="data-table rules-table">
           <thead><tr><th style={{ width: 116 }}>Material</th><th>Min. thickness</th><th>Cement gap</th><th>Contact tol.</th><th style={{ width: 228 }}>Source</th></tr></thead>
           <tbody>
-            {!rules.data && <tr><td colSpan={5}><Spinner /></td></tr>}
+            {!rules.data && !rules.error && <tr><td colSpan={5}><Spinner /></td></tr>}
+            {rules.error && <tr><td colSpan={5}><LoadError e={rules.error} /></td></tr>}
             {rules.data?.map(r => (
               <tr key={r.material}>
                 <td>{r.material}</td>
@@ -162,7 +175,7 @@ export function PlatformRulesPage() {
       <Card className="template-card">
         <h3 className="card-title" style={{ margin: 0 }}>Tooth template library</h3>
         <div className="row">
-          <span>{templates.data ? templates.data.join(' · ') + ' templates' : '…'}</span>
+          <span>{templates.data ? (templates.data.length ? templates.data.join(' · ') + ' templates' : 'No templates seeded') : templates.error ? <LoadError e={templates.error} /> : '…'}</span>
           <Button onClick={() => act(() => api.updateTemplates())}>Update library</Button>
           <Button variant="primary" onClick={() => act(() => api.saveMaterialRules(rules.data ?? []))}>Save material rules</Button>
         </div>

@@ -183,3 +183,50 @@ def test_retry_only_failed_jobs(client):
     assert r.status_code == 202 and r.json()["job_id"] != job_id
     assert SENT == [("pipeline.inspect_scan", r.json()["job_id"])]
     assert client.get(f"/api/v1/cases/{c['case_id']}").json()["status"] == "queued"
+
+
+def test_stop_case_cancels_jobs_and_allows_retry(client):
+    """Stop button: queued/running jobs become cancelled, the case shows failed + Retry, and a worker that
+    finishes afterwards cannot overwrite the stop (job_queue.set_status guard)."""
+    login(client)
+    r = new_case(client)
+    assert r.status_code == 201, r.text
+    case_id = r.json()["case_id"]
+    job_id = r.json()["jobs"]["segmentation"]["job_id"]
+    row = next(x for x in client.get("/api/v1/cases").json() if x["case_id"] == case_id)
+    assert row["can_stop"] is True
+
+    r = client.post(f"/api/v1/cases/{case_id}/stop")
+    assert r.status_code == 200, r.text
+    assert [j["job_id"] for j in r.json()["stopped"]] == [job_id]
+    assert r.json()["stopped"][0]["status"] == "cancelled"
+    c = r.json()["case"]
+    assert c["status"] == "failed" and c["status_reason"] == "Stopped by the user"
+    assert c["action"] == "retry" and c["retry_job_id"] == job_id and c["can_stop"] is False
+    assert client.post(f"/api/v1/cases/{case_id}/stop").status_code == 409
+
+    from app.domain.models import Job
+    from app.services import job_queue
+    with Session(create_engine(TEST_DB)) as s:
+        with s.no_autoflush:
+            stale = s.get(Job, uuid.UUID(job_id))
+            stale.status = "running"  # what a worker still holds in memory
+            assert job_queue.set_status(s, stale, "succeeded") is False
+        s.commit()
+        s.expire_all()
+        assert s.get(Job, uuid.UUID(job_id)).status == "cancelled"
+
+    SENT.clear()
+    r = client.post(f"/api/v1/jobs/{job_id}/retry")
+    assert r.status_code == 202 and SENT == [("pipeline.inspect_scan", r.json()["job_id"])]
+    assert client.get(f"/api/v1/cases/{case_id}").json()["status"] == "queued"
+    login(client, "admin@demo.lab")
+    actions = [e["action"] for e in client.get("/api/v1/admin/audit", params={"case_id": case_id}).json()]
+    assert "Stopped by the user (segmentation)" in actions
+
+
+def test_stop_needs_lab_access(client):
+    login(client)
+    case_id = new_case(client).json()["case_id"]
+    login(client, "tech@other.lab")
+    assert client.post(f"/api/v1/cases/{case_id}/stop").status_code == 404

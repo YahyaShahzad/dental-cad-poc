@@ -9,7 +9,7 @@ from ...db.session import get_db
 from ...domain.models import Case, User
 from ...gateways.storage import get_storage, scan_metadata_key, seg_key, tooth_key
 from ...schemas.dimensions import AnalysisOptions
-from ...services import analysis_service, case_service, dimensions_service, job_queue
+from ...services import analysis_service, audit_service, case_service, dimensions_service, job_queue
 from ...services.case_service import IncomingFile
 from ..deps import lab_user, load_case
 
@@ -81,6 +81,23 @@ def confirm_target(case_id: str, body: TargetBody, db: Session = Depends(get_db)
     db.refresh(case)
     return {"changed": changed, "jobs": [case_service.job_summary(j) for j in jobs],
             "case": case_service.detail(db, case)}
+
+
+@router.post("/{case_id}/stop")
+def stop_case(case_id: str, db: Session = Depends(get_db), user: User = Depends(lab_user)):
+    """Stops the case's queued and running jobs (segmentation and analysis). They can be retried afterwards."""
+    case = load_case(case_id, db, user)
+    case = case_service.lock_case(db, case.case_id)
+    stopped = job_queue.stop_case(db, case.case_id)
+    if not stopped:
+        raise HTTPException(409, "Nothing is running or queued for this case.")
+    audit_service.record(db, lab_id=case.lab_id, case_id=case.case_id, entity_id=case.case_id, entity_type="case",
+                         user=user, action=f"Stopped by the user ({', '.join(sorted({j.type for j in stopped}))})")
+    db.flush()
+    db.refresh(case)
+    case_service.refresh_status(db, case)
+    db.commit()
+    return {"stopped": [case_service.job_summary(j) for j in stopped], "case": case_service.detail(db, case)}
 
 
 @router.get("/{case_id}/scans/{scan_id}")
