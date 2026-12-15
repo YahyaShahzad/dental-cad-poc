@@ -1,0 +1,10 @@
+# Build frontend/dist locally before using this development override.
+services:
+  frontend:
+    volumes:
+      - type: bind
+        source: ./frontend/dist
+        target: /usr/share/nginx/html
+        read_only: true
+        bind:
+          create_host_path: false

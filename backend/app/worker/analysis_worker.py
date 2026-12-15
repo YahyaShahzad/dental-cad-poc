@@ -12,7 +12,8 @@ from sqlalchemy import func, select
 
 from ..domain.models import Case, Design, Job, User
 from ..gateways.storage import get_storage, job_result_key, seg_key
-from ..services import audit_service, case_service, job_queue, notification_service
+from ..services import audit_service, case_service, dimensions_service, job_queue, notification_service
+from . import dimensions_worker
 from .pipeline_worker import session
 
 log = logging.getLogger(__name__)
@@ -212,7 +213,9 @@ def run_chain(job_ids: list[str]) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ctx = None
             setup_error = None
-            if seg is None:
+            if not any(j.type in MODULES for j in jobs):
+                pass
+            elif seg is None:
                 setup_error = "segmentation of the target tooth's jaw has not finished"
             else:
                 try:
@@ -227,9 +230,22 @@ def run_chain(job_ids: list[str]) -> None:
                     log.error("analysis setup failed: %s", traceback.format_exc())
                     setup_error = f"could not load the segmented scan ({type(e).__name__}: {e})"
             for job in jobs:
+                db.refresh(job)  # sessions keep objects after commit; the Stop button may have cancelled this job
                 if job.status != "queued":
                     continue
-                job_queue.set_status(db, job, "running")
+                if job.type == dimensions_service.MODULE:
+                    try:
+                        dimensions_worker.run(db, job)
+                    except Exception:
+                        log.exception("Could not complete dimensions job %s", job.job_id)
+                        db.rollback()
+                        job_queue.set_status(db, job, "failed", "The dimensions result could not be processed or saved.")
+                        case_service.refresh_status(db, case)
+                        db.commit()
+                    continue
+                if not job_queue.set_status(db, job, "running"):  # stopped by the user while queued
+                    db.commit()
+                    continue
                 case_service.refresh_status(db, case)
                 db.commit()
                 try:
@@ -267,11 +283,14 @@ def run_chain(job_ids: list[str]) -> None:
                 case_service.refresh_status(db, case)
                 db.commit()
         failed = [j.type for j in jobs if j.status == "failed"]
+        stopped = [j.type for j in jobs if j.status == "cancelled" and j.error == job_queue.STOPPED_BY_USER]
         audit_service.record(db, lab_id=case.lab_id, case_id=case.case_id, entity_type="case",
                              entity_id=case.case_id, user=None,
-                             action="Analysis completed" + (f" ({', '.join(failed)} failed)" if failed else ""))
+                             action="Analysis completed" + (f" ({', '.join(failed)} failed)" if failed else "")
+                             + (f" ({', '.join(stopped)} stopped by the user)" if stopped else ""))
         notification_service.notify_lab(db, case.lab_id, f"Case #{case.case_number}: analysis of tooth "
-                                        f"{case.target_fdi} finished" + (" with errors." if failed else "."))
+                                        f"{case.target_fdi} " + ("stopped." if stopped else
+                                                                 "finished with errors." if failed else "finished."))
         db.commit()
 
 

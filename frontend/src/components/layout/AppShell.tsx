@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { ErrorBoundary } from './ErrorBoundary'
 import { initials, useSession } from '../../app/session'
 import type { Role } from '../../types/api'
 import { API_MODE } from '../../api'
@@ -88,7 +89,7 @@ export function AppShell() {
           </NavLink>
         ))}
       </nav>
-      <main className="shell-content"><Outlet /></main>
+      <main className="shell-content"><ErrorBoundary resetKey={loc.pathname}><Outlet /></ErrorBoundary></main>
     </div>
   )
 }

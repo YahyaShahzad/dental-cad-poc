@@ -11,8 +11,12 @@ export function ViewerCanvas({ onReady }: { onReady: (e: ViewerEngine) => void }
   useEffect(() => {
     const e = new ViewerEngine(host.current!)
     onReady(e)
-    ;(window as unknown as { __viewer?: ViewerEngine }).__viewer = e // for Playwright checks
-    return () => e.dispose()
+    const win = window as Window & { __viewer?: ViewerEngine }
+    win.__viewer = e // browser regression checks
+    return () => {
+      if (win.__viewer === e) delete win.__viewer
+      e.dispose()
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   return <div className="viewer-canvas" ref={host} />
@@ -35,6 +39,11 @@ async function bin(url: string) {
   return r.arrayBuffer()
 }
 
+export function segmentationJob(kase: Case, scanId: string) {
+  return kase.jobs.segmentation_by_scan?.[scanId] ??
+    (api.mode === 'mock' || kase.jobs.segmentation?.scan_id === scanId ? kase.jobs.segmentation : undefined)
+}
+
 /** numpy packbits(bitorder="little") → one byte per face (as built: excluded.bitmask). */
 export function unpackBits(buf: ArrayBuffer, n: number): Uint8Array {
   const b = new Uint8Array(buf)
@@ -49,20 +58,25 @@ export function unpackBits(buf: ArrayBuffer, n: number): Uint8Array {
  * confidence / excluded faces. While segmentation runs only the plain mesh is shown.
  */
 export function useCaseScans(kase: Case | undefined) {
-  const [scans, setScans] = useState<LoadedScan[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const ready = !!kase && !['queued', 'processing'].includes(kase.status) && !(kase.status === 'failed' && kase.jobs.segmentation?.status === 'failed')
-  const key = kase ? `${kase.case_id}:${ready}:${kase.scans.map(s => s.scan_id).join(',')}` : ''
+  const [loaded, setLoaded] = useState<{ key: string; scans: LoadedScan[] | null; error: string | null }>()
+  const key = kase ? JSON.stringify([kase.case_id, ...kase.scans.map(scan => {
+    const job = segmentationJob(kase, scan.scan_id)
+    return [scan.scan_id, job?.job_id, job?.status === 'succeeded']
+  })]) : ''
   useEffect(() => {
     if (!kase) return
     let alive = true
-    setError(null)
     Promise.all(kase.scans.map(async s => {
+      const job = segmentationJob(kase, s.scan_id)
       let seg: Segmentation | null = null
-      if (ready) seg = await api.getSegmentation(kase.case_id, s.scan_id).catch(() => null)
+      if (job?.status === 'succeeded') {
+        const candidate = await api.getSegmentation(kase.case_id, s.scan_id).catch(() => null)
+        if (candidate?.job_id === job.job_id && candidate.scan_id === s.scan_id) seg = candidate
+      }
       const url = seg?.urls.mesh ?? s.download_url
       if (!url) throw new Error(`No download link for the ${s.jaw} scan yet.`)
-      const geometry = (await loadMesh(url, s.format)).clone()
+      // The segmentation artifact is exported as STL, even for PLY and OBJ uploads.
+      const geometry = (await loadMesh(url, seg && !seg.mock ? 'stl' : s.format)).clone()
       const n = geometry.getAttribute('position').count / 3
       let labels: Uint8Array | null = null, labelsRaw: Uint8Array | null = null, confidence: Float32Array | null = null, excluded: Uint8Array | null = null
       if (seg) {
@@ -70,15 +84,16 @@ export function useCaseScans(kase: Case | undefined) {
         labels = new Uint8Array(l)
         if (labels.length !== n) throw new Error(`Label count (${labels.length}) does not match the ${s.jaw} mesh (${n} faces).`)
         labelsRaw = lr ? new Uint8Array(lr) : null
+        if (labelsRaw && labelsRaw.length !== n) labelsRaw = null
         confidence = c ? decodeF16(c) : null
         excluded = ex ? unpackBits(ex, n) : null
       }
       return { scanId: s.scan_id, jaw: s.jaw, geometry, seg, labels, labelsRaw, confidence, excluded }
     }))
-      .then(r => alive && setScans(r))
-      .catch(e => alive && setError(e instanceof Error ? e.message : String(e)))
+      .then(scans => alive && setLoaded({ key, scans, error: null }))
+      .catch(e => alive && setLoaded({ key, scans: null, error: e instanceof Error ? e.message : String(e) }))
     return () => { alive = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])
-  return { scans, error }
+  return key && loaded?.key === key ? loaded : { scans: null, error: null }
 }

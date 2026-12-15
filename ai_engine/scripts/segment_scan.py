@@ -17,6 +17,10 @@ a = ap.parse_args()
 model = DilatedToothSegNet(load_checkpoint(a.ckpt, device=a.device), mode=a.mode)
 scan = load_scan(a.scan)
 res = run_segmentation(scan, a.jaw, model, Options(force_orientation=a.force_orientation))
+# fl / conf are the historical nearest-centroid arrays, which scripts/parity_check.py compares with the notebook.
+# The arrays the app now uses are saved under their own names.
 np.savez_compressed(a.out, M=np.array(res.summary['orientation']['matrix']), lab16=res.lab16, raw16=res.lab16_raw,
-                    conf16=res.conf16, fl=res.labels, fl_raw=res.labels_raw, conf=res.confidence, excluded=res.excluded)
+                    conf16=res.conf16, fl=res.labels_baseline, conf=res.confidence_baseline, excluded=res.excluded,
+                    fl_app=res.labels, fl_clean=res.labels_clean, fl_raw=res.labels_raw, conf_app=res.confidence,
+                    transfer_src=res.transfer_src, transfer_dist=res.transfer_dist, margin=res.margin)
 print(json.dumps({'metadata': scan.metadata, 'summary': res.summary, 'teeth': res.teeth}, indent=1, default=str))

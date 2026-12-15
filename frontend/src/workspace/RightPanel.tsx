@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { api } from '../api'
 import { Button, Pill, useAction } from '../components/ui'
 import type { Case, CaseStatus, Jaw } from '../types/api'
@@ -41,14 +41,16 @@ interface Props {
   onView: (v: ViewName) => void
   visible: { upper: boolean; lower: boolean }; setVisible: (v: { upper: boolean; lower: boolean }) => void
   jaws: Jaw[]
+  dimensions?: ReactNode
 }
 
-export function RightPanel({ c, mapOn, setMapOn, mapMode, onView, visible, setVisible, jaws }: Props) {
+export function RightPanel({ c, mapOn, setMapOn, mapMode, onView, visible, setVisible, jaws, dimensions }: Props) {
   const act = useAction()
   const [note, setNote] = useState('')
   const legend = mapMode === 'confidence' ? ['high', 'confidence', 'low'] : ['-0.10', '0.00', '0.10']
   return (
     <aside className="ws-right">
+      {dimensions}
       <div className="rp-section">
         <label className="rp-row"><h4>Color map</h4><input type="checkbox" checked={mapOn} onChange={e => setMapOn(e.target.checked)} aria-label="Color map" /></label>
         <div className="ramp" />

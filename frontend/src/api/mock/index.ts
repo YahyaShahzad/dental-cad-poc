@@ -224,6 +224,7 @@ function summary(c: MockCase): CaseSummary {
     status: st.status, status_reason: st.reason, created_at: c.created_at, updated_at: c.sim === 'auto' && st.status === 'ready_for_review' ? new Date(c.started_ms + QUEUE_MS + PROCESS_MS).toISOString() : c.updated_at,
     action: st.status === 'ready_for_review' || st.status === 'exported' || st.status === 'dentist_approval' ? 'open' : st.status === 'failed' ? 'retry' : null,
     retry_job_id: st.status === 'failed' ? `j-${c.case_id}-margin` : null,
+    can_stop: st.status === 'queued' || st.status === 'processing',
   }
 }
 
@@ -442,6 +443,14 @@ export const mockApi: Api = {
     audit(c, 'Retry requested'); save()
     return jobsOf(c).segmentation!
   },
+  async stopCase(caseId) {
+    await wait()
+    const c = findCase(caseId)
+    const st = statusOf(c).status
+    if (st !== 'queued' && st !== 'processing') throw new ApiError(409, 'conflict', 'Nothing is running or queued for this case.')
+    c.sim = 'static'; c.static_status = 'failed'; c.static_reason = 'Stopped by the user'; c.updated_at = new Date().toISOString()
+    audit(c, 'Stopped by the user'); save()
+  },
   async listNotifications() { await wait(30); return store.notifications.filter(n => { const c = store.cases.find(x => x.case_id === n.case_id); return !c || statusOf(c).status !== 'processing' }) },
   async markNotificationRead(id) { const n = store.notifications.find(x => x.notification_id === id); if (n) { n.read_at = new Date().toISOString(); save() } },
 
@@ -461,6 +470,8 @@ export const mockApi: Api = {
     }
   },
 
+  async getDimensions() { return null },
+  async getDimensionsResult() { throw new ApiError(404, 'not_found', 'Anatomical dimensions require a labelled backend scan.') },
   async runAnalysis(caseId) {
     const c = findCase(caseId)
     analysisCache.forEach((_, k) => k.startsWith(c.case_id + ':') && analysisCache.delete(k))

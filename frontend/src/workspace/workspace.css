@@ -4,6 +4,13 @@
 .ws-center { position: relative; background: var(--viewer-bg); min-width: 0; overflow: hidden; }
 .viewer-canvas { position: absolute; inset: 0; }
 .viewer-canvas canvas { display: block; touch-action: none; }
+.dimension-annotations { position: absolute; inset: 0; pointer-events: none; }
+.dimension-view-label { padding: 2px 6px; border: 1px solid; border-radius: 5px; background: #fff;
+  color: var(--navy-text); font-size: 11px; font-weight: 700; white-space: nowrap; }
+.dimension-view-mesiodistal_width { margin-top: -13px; }
+.dimension-view-buccolingual_width { margin-top: 13px; }
+.dimension-view-visible_crown_height { margin-left: 15px; }
+.dimension-view-axis { font-size: 10px; padding: 1px 4px; }
 
 .step-panel h3 { font-size: 13px; font-weight: 700; margin: 0 0 12px; }
 .step-panel > p, .step-panel .check { font-size: 12.5px; line-height: 1.5; margin: 0 0 6px; }
@@ -87,6 +94,28 @@ input[type=range]::-moz-range-thumb { width: 13px; height: 13px; border-radius: 
 .view-btn:hover { border-color: #9fc6cb; }
 .ws-right textarea { width: 100%; min-height: 77px; }
 .fb-comment { font-size: 12px; background: #f4f8fa; border-radius: 6px; padding: 6px 8px; margin: 6px 0 0; }
+
+/* anatomical dimensions within the existing analysis sidebar */
+.dimensions-panel .caption { margin: 0; }
+.dimensions-panel .field { margin: 8px 0; }
+.dimensions-panel .field :is(input, select) { width: 100%; }
+.dimension-actions { margin: 9px 0; }
+.dimension-overlay-controls { display: flex; gap: 6px; }
+.dimension-overlay-controls .btn { padding-inline: 8px; }
+.dimension-provenance { color: var(--navy-text); }
+.dimension-source { display: block; overflow-wrap: anywhere; }
+.dimensions-panel .alert { margin: 8px 0; padding: 6px 8px; font-size: 11px; }
+.dimension-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px; align-items: start; }
+.dimension-row > input { margin-top: 10px; }
+.dimension-metric { padding: 6px 0; border-bottom: 1px solid var(--border); }
+.dimension-value { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 6px; margin-bottom: 3px; font-size: 11.5px; }
+.dimension-value > span { font-variant-numeric: tabular-nums; }
+.dimension-warning { overflow-wrap: anywhere; }
+.dimension-warning summary { cursor: pointer; }
+.dimension-warning p { margin: 4px 0 0; }
+.dimension-details { margin: 6px 0; font-size: 11.5px; }
+.dimension-details > summary { cursor: pointer; font-weight: 600; }
+.dimension-details form { margin-top: 8px; }
 
 /* dentist review */
 .review-card { border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; box-shadow: 0 1px 3px rgba(16, 36, 58, .04); }

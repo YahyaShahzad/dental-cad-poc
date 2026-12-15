@@ -1,0 +1,41 @@
+# Optional, pull-free overlay. Requires a cached Ollama image and an installed model.
+services:
+  ollama:
+    image: ollama/ollama:latest
+    pull_policy: never
+    networks: [local]
+    dns: [127.0.0.1]
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_MODELS: /models
+      OLLAMA_NO_CLOUD: '1'
+      OLLAMA_NOPRUNE: '1'
+      OLLAMA_NUM_PARALLEL: '1'
+      OLLAMA_MAX_LOADED_MODELS: '1'
+      OLLAMA_CONTEXT_LENGTH: '4096'
+      OLLAMA_KEEP_ALIVE: 2m
+    # Bounded for a 16 GB laptop: a quantized 3B model needs about 3 GB with a 4096-token context.
+    mem_limit: 6g
+    cpus: 6
+    volumes:
+      - type: bind
+        source: ./models/ollama
+        target: /models
+        read_only: true
+        bind:
+          create_host_path: false
+      - ollama-state:/root/.ollama
+
+  worker:
+    environment:
+      REPORT_LLM_PROVIDER: ollama
+      REPORT_OLLAMA_URL: http://ollama:11434
+      REPORT_OLLAMA_MODEL: ${DENTAL_DEV_REPORT_MODEL:?Set an already installed local Ollama model tag}
+      REPORT_OLLAMA_TIMEOUT_S: '180'
+      REPORT_LLM_BUDGET_S: '1200'
+      REPORT_OLLAMA_NUM_CTX: '4096'
+      REPORT_OLLAMA_NUM_PREDICT: '768'
+      REPORT_OLLAMA_NUM_THREAD: '6'
+
+volumes:
+  ollama-state: {}

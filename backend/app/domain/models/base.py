@@ -60,7 +60,7 @@ SHADES = ("A1", "A2", "A3", "A3.5", "A4", "B1", "B2", "B3", "B4", "C1", "C2", "C
 SCAN_FORMATS = ("stl", "ply", "obj")
 JAWS = ("upper", "lower")
 JOB_TYPES = ("segmentation", "tooth_extraction", "gumline", "margin", "contacts", "insertion", "undercut",
-             "report", "export", "evaluation", "crown", "constraint_check", "mesh_repair")
+             "report", "export", "evaluation", "crown", "constraint_check", "mesh_repair", "dimensions")
 JOB_STATUS = ("queued", "running", "succeeded", "failed", "cancelled")
 DESIGN_STATUS = ("draft", "ready_for_review", "approved", "exported")
 ACTIVE_STATUS = ("active", "inactive")

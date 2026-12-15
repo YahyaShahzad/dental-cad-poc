@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 
 from ..domain.models import Case, Design, ExportFile, Job
 from ..gateways.storage import get_storage, job_result_key, seg_key, tooth_key
-from ..services import audit_service, case_service, job_queue, metering_service
+from ..services import unit_labels, audit_service, case_service, job_queue, metering_service
 from .pipeline_worker import UserFacingError, session
 
 DISCLAIMER = "Research prototype. Not a medical device. Results are not clinically validated."
@@ -88,9 +88,18 @@ def run(job_id: str) -> None:
                 jm = latest.get((m, None))
                 if jm and jm.status in ("succeeded", "failed"):
                     results[m] = st.get_json_or_none(job_result_key(jm.job_id))
+            # Stored results are exported unchanged; their *_mm fields hold native scan coordinates unless the
+            # recorded unit evidence is declared or verified (then multiply by millimetres_per_native_unit).
+            evidence = unit_labels.evidence(case, list(case.jobs))
+            units_note = {"coordinates": "native scan units" if unit_labels.scale(evidence) is None else "mm via recorded scale",
+                          "evidence": evidence,
+                          "legacy_mm_fields": "Fields named *_mm, *_mm2 and lengths in reason texts are native scan "
+                                              "coordinates; they are millimetres only after multiplying by "
+                                              "millimetres_per_native_unit (squared for areas) when evidence is declared or verified."}
             if "analysis_json" in items:
                 analysis = {"segmentation": {jaw: st.get_json_or_none(seg_key(j.job_id, "summary.json"))
                                              for jaw, (j, _) in segs.items()},
+                            "units": units_note,
                             "modules": {k: v for k, v in results.items() if k != "report"}}
                 z.writestr("analysis.json", json.dumps(analysis, indent=1, default=str))
                 files.append("analysis.json")
@@ -105,7 +114,8 @@ def run(job_id: str) -> None:
             meta = {"case_number": case.case_number, "jaws": sorted(segs), "target_fdi": case.target_fdi,
                     "teeth_fdi": sorted(set(teeth)), "material": case.material, "shade": case.shade,
                     "restoration": case.restoration, "insertion_direction": ins,
-                    "model_version": seg_any.model_version, "label_variant": "clean", "units": "mm",
+                    "model_version": seg_any.model_version, "label_variant": "clean",
+                    "units": units_note,
                     "coordinate_frame": "original scan", "files": files, "disclaimer": DISCLAIMER}
             z.writestr("metadata.json", json.dumps(meta, indent=1))
         design = max(case.designs, key=lambda d: d.version) if case.designs else None

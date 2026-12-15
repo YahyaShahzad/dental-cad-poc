@@ -8,7 +8,8 @@ from sqlalchemy.orm import Session
 from ...db.session import get_db
 from ...domain.models import Case, User
 from ...gateways.storage import get_storage, scan_metadata_key, seg_key, tooth_key
-from ...services import analysis_service, case_service, job_queue
+from ...schemas.dimensions import AnalysisOptions
+from ...services import analysis_service, audit_service, case_service, dimensions_service, job_queue
 from ...services.case_service import IncomingFile
 from ..deps import lab_user, load_case
 
@@ -59,26 +60,44 @@ class TargetBody(BaseModel):
     target_fdi: int
     confirmed: bool = True
     run_analysis: bool = True
-
-
-def _segmented(case: Case) -> bool:
-    jaw = case_service.jaw_of_fdi(case.target_fdi)
-    scan = next((s for s in case.scans if s.jaw == jaw), None)
-    latest = case_service.latest_by_key(list(case.jobs))
-    j = latest.get(("segmentation", str(scan.scan_id))) if scan else None
-    return bool(j and j.status == "succeeded")
+    options: AnalysisOptions | None = None
 
 
 @router.post("/{case_id}/target")
 def confirm_target(case_id: str, body: TargetBody, db: Session = Depends(get_db), user: User = Depends(lab_user)):
     case = load_case(case_id, db, user)
+    case = case_service.lock_case(db, case.case_id)
     changed = case_service.set_target(db, user, case, body.target_fdi)
-    jobs = analysis_service.start(db, case, user) if body.run_analysis and _segmented(case) else []
+    jobs = []
+    if body.confirmed and body.run_analysis:
+        options = body.options.model_dump(exclude_unset=True) if body.options else {}
+        scan, seg = dimensions_service.target_segmentation(case, list(case.jobs))
+        if seg and seg.status == "succeeded":
+            jobs = analysis_service.start(db, case, user, options=options)
+        elif seg and seg.status in ("queued", "running"):
+            dimensions_service.create(db, case, options, scan=scan, segmentation=seg)
     db.commit()
     analysis_service.enqueue(jobs)
     db.refresh(case)
     return {"changed": changed, "jobs": [case_service.job_summary(j) for j in jobs],
             "case": case_service.detail(db, case)}
+
+
+@router.post("/{case_id}/stop")
+def stop_case(case_id: str, db: Session = Depends(get_db), user: User = Depends(lab_user)):
+    """Stops the case's queued and running jobs (segmentation and analysis). They can be retried afterwards."""
+    case = load_case(case_id, db, user)
+    case = case_service.lock_case(db, case.case_id)
+    stopped = job_queue.stop_case(db, case.case_id)
+    if not stopped:
+        raise HTTPException(409, "Nothing is running or queued for this case.")
+    audit_service.record(db, lab_id=case.lab_id, case_id=case.case_id, entity_id=case.case_id, entity_type="case",
+                         user=user, action=f"Stopped by the user ({', '.join(sorted({j.type for j in stopped}))})")
+    db.flush()
+    db.refresh(case)
+    case_service.refresh_status(db, case)
+    db.commit()
+    return {"stopped": [case_service.job_summary(j) for j in stopped], "case": case_service.detail(db, case)}
 
 
 @router.get("/{case_id}/scans/{scan_id}")

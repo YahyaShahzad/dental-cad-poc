@@ -1,0 +1,19 @@
+%% As built 2026-12-15: anatomical dimensions job and display units
+sequenceDiagram
+  participant FE as Frontend Workspace
+  participant API as api
+  participant W as worker DimensionsWorker
+  participant M as dental_ai measure()
+  participant S as MinIO
+  FE->>API: POST /cases/{id}/target or /analysis {modules:[dimensions], options:{labels, unit_evidence}}
+  API->>W: enqueue (dimension_inputs: scan, segmentation run, label variant, units)
+  W->>S: original scan, labels.u8 / labels_raw.u8, confidence.f16, summary.json
+  W->>W: integrity checks (face-order hash, checksums or legacy mesh, class counts)
+  W->>M: measure(arch, fdi, label_variant, units)
+  M-->>W: full_region + largest_component metrics, axes, endpoints, warnings
+  W->>S: result.json
+  FE->>API: GET /cases/{id}/analysis/dimensions
+  API-->>FE: result (native units unless declared/verified)
+  FE->>FE: Three.js overlays from endpoints, scope switch, warnings
+  FE->>API: GET /cases/{id}/analysis
+  API-->>FE: module results + display_units (unit_labels)

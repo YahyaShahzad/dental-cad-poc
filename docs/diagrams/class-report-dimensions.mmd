@@ -1,0 +1,67 @@
+%% As built 2026-12-15: report and anatomical-dimension classes added or changed in phases 1-6.3
+classDiagram
+  class ReportWriter {
+    <<Protocol>>
+    +name
+    +draft(facts, feedback) dict
+  }
+  class TemplateWriter { +draft(facts) dict }
+  class LLMReportWriter { plan-only writer, report-plan-2; +draft(facts, feedback) }
+  class NarrativeWriter {
+    report-narrative-1
+    +draft_section(facts, section, feedback, timeout) (paragraphs, stats)
+  }
+  class Ollama {
+    loopback or isolated service only
+    num_ctx 4096, num_predict 768, keep_alive 2m
+    +__call__(system, user, schema, timeout) str
+    +last_stats
+  }
+  class Guardrails {
+    <<module report/guardrails.py>>
+    +section_facts(facts)
+    +render_plan(plan, facts)
+    +fact_sentence(fact)
+  }
+  class NarrativeValidator {
+    <<module report/narrative.py>>
+    +render_section(paragraphs, section, facts)
+    +fact_clause(fact)
+  }
+  class Facts { +items; +add(...); +by_key(key); +digest() }
+  class ReportGenerator {
+    <<module report/generate.py>>
+    +collect(db, case)
+    +write_sections(facts, provider)
+    +build_and_store(db, case, job)
+  }
+  class DimensionsWorker {
+    <<module worker/dimensions_worker.py>>
+    +run(db, job)
+    -_load_arch(scan, seg, inputs) Arch
+  }
+  class AnatomicalDimensions {
+    <<module dental_ai/analysis/dimensions.py>>
+    +measure(arch, fdi, scan_id, segmentation_run_id, label_variant, units) dict
+  }
+  class UnitEvidence { status: unconfirmed|declared|verified; millimetres_per_native_unit; source }
+  class UnitLabels {
+    <<module services/unit_labels.py>>
+    +evidence(case, jobs)
+    +relabel(text, units)
+    +display(result, units)
+  }
+  ReportWriter <|.. TemplateWriter
+  ReportWriter <|.. LLMReportWriter
+  NarrativeWriter ..> NarrativeValidator : validates and renders
+  LLMReportWriter ..> Guardrails
+  TemplateWriter ..> Guardrails
+  NarrativeWriter --> Ollama
+  LLMReportWriter --> Ollama
+  ReportGenerator --> Facts
+  ReportGenerator --> TemplateWriter : fallback
+  ReportGenerator --> NarrativeWriter : per section
+  DimensionsWorker --> AnatomicalDimensions
+  AnatomicalDimensions --> UnitEvidence
+  UnitLabels --> UnitEvidence
+  Facts --> UnitEvidence

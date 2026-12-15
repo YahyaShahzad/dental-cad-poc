@@ -2,6 +2,7 @@
 Built only from stored results; no mesh and no patient identifiers."""
 import hashlib
 import json
+import re
 
 MODEL_CARD = {
     "name": "DilatedToothSegNet (epoch 35, global step 21104)",
@@ -25,10 +26,10 @@ class Facts:
         self.items: list[dict] = []
 
     def add(self, group: str, label: str, value, unit: str | None = None, status: str = "measured",
-            reason: str | None = None, key: str | None = None) -> str:
+            reason: str | None = None, key: str | None = None, **metadata) -> str:
         fid = f"F{len(self.items) + 1}"
         self.items.append({"id": fid, "group": group, "label": label, "value": value, "unit": unit,
-                           "status": status, "reason": reason, "key": key})
+                           "status": status, "reason": reason, "key": key, **metadata})
         return fid
 
     def by_key(self, key: str) -> dict | None:
@@ -44,6 +45,9 @@ def build(case: dict, segmentation: dict | None, modules: dict[str, dict | None]
     f = Facts()
     f.add("case", "Case number", case["case_number"], key="case.number")
     f.add("case", "Target tooth (FDI)", case["target_fdi"], key="case.target_fdi")
+    jaw = case.get("jaw") or (segmentation or {}).get("jaw")
+    if jaw in ("upper", "lower"):
+        f.add("case", "Target jaw", jaw, key="case.jaw")
     f.add("case", "Material", case["material"], key="case.material")
     f.add("case", "Shade", case["shade"], key="case.shade")
     for s in case.get("scans", []):
@@ -55,9 +59,12 @@ def build(case: dict, segmentation: dict | None, modules: dict[str, dict | None]
     f.add("model", "Segmentation model", MODEL_CARD["name"], key="model.name")
     for label, value, unit in MODEL_CARD["baseline"]:
         f.add("model", label, value, unit, key=f"model.{label}")
+    for index, limitation in enumerate(MODEL_CARD["limitations"]):
+        f.add("method", "Model limitation", limitation, key=f"limitation.{index}")
     if segmentation:
         teeth = segmentation.get("teeth", [])
         f.add("segmentation", "Teeth segmented in the target jaw", len(teeth), key="seg.teeth_count")
+        f.add("segmentation", "Detected FDI teeth", sorted({t["fdi"] for t in teeth}), key="seg.detected_fdi")
         f.add("segmentation", "Orientation confidence", segmentation.get("orientation", {}).get("confidence"),
               key="seg.orientation_conf")
         f.add("segmentation", "Clean-up steps applied", ", ".join(segmentation.get("steps_applied", [])) or "none",
@@ -69,36 +76,98 @@ def build(case: dict, segmentation: dict | None, modules: dict[str, dict | None]
                   key="seg.target_conf")
             f.add("segmentation", f"Tooth {t['fdi']} faces", t["face_count"], key="seg.target_faces")
         else:
-            f.add("segmentation", f"Tooth {case['target_fdi']}", "not found", None, "unavailable",
+            f.add("segmentation", f"Tooth {case['target_fdi']} mean confidence", None, None, "unavailable",
                   "the model did not label this tooth", key="seg.target_conf")
-    _modules(f, modules)
+    else:
+        f.add("segmentation", "Target segmentation", None, status="unavailable",
+              reason="No current segmentation result is available.", key="seg.target_conf")
+    dimensions = modules.get("dimensions")
+    units = ((dimensions or {}).get("values") or {}).get("units") or (
+        (dimensions or {}).get("inputs") or {}).get("units") or {"status": "unconfirmed"}
+    _modules(f, modules, units)
+    _dimensions(f, dimensions, units)
     return f
+
+
+def _dimensions(f: Facts, result: dict | None, units: dict):
+    f.add("dimensions", "Physical unit evidence", units["status"], reason=units.get("source"),
+          key="dimensions.unit_evidence")
+    if units.get("millimetres_per_native_unit") is not None:
+        f.add("dimensions", "Scale", units["millimetres_per_native_unit"], "mm per native unit",
+              key="dimensions.unit_scale")
+    values = result.get("values") if result else None
+    if values is None:
+        f.add("dimensions", "Anatomical dimensions", None, status="unavailable",
+              reason=(result or {}).get("reason") or "No current dimensions result is available.",
+              key="dimensions.unavailable")
+        return
+    for scope, metrics in values["regions"].items():
+        for name, metric in metrics.items():
+            label = f"{scope.replace('_', ' ').capitalize()} · {name.replace('_', ' ')}"
+            f.add("dimensions", label, metric["value"], metric["unit"], metric["quality_status"],
+                  metric["warning_reason"], key=f"dimensions.{scope}.{name}", metric=name, scope=scope,
+                  warning_codes=metric.get("warning_codes", []))
+    comparison = values.get("component_comparison") or {}
+    for name in comparison.get("significant_metrics", []):
+        difference = comparison["relative_differences"][name] * 100
+        f.add("dimensions", f"Full-region versus largest-component difference in {name.replace('_', ' ')}",
+              difference, "%", "low_confidence", "Difference exceeds the component comparison threshold.",
+              key=f"dimensions.comparison.{name}")
 
 
 def _st(r):
     return (r or {}).get("status", "unavailable"), (r or {}).get("reason") or (None if r else "module not run")
 
 
-def _modules(f: Facts, mods: dict):
+_NATIVE_LENGTH = re.compile(r"(?<![\w.])([-+]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*mm(²|\^2)?\b")
+
+
+def _geometry_add(facts: Facts, units: dict):
+    scale = units.get("millimetres_per_native_unit") if units["status"] in ("declared", "verified") else None
+    factor = scale if scale is not None else 1
+
+    def coordinate_unit(squared: bool) -> str:
+        return ("mm" if scale is not None else "native_unit") + ("²" if squared else "")
+
+    def render_length(match):
+        squared = bool(match[2])
+        value = float(match[1]) * factor ** (2 if squared else 1)
+        label = coordinate_unit(squared).replace("native_unit", "native scan units")
+        return f"{value:.8g} {label}"
+
+    def add(group, label, value, unit=None, status="measured", reason=None, *, key):
+        if unit in ("mm", "mm²"):
+            squared = unit == "mm²"
+            value = value * factor ** (2 if squared else 1) if value is not None else None
+            unit = coordinate_unit(squared)
+        if reason:
+            reason = _NATIVE_LENGTH.sub(render_length, reason)
+        facts.add(group, label, value, unit, status, reason, key=key)
+
+    return add
+
+
+def _modules(f: Facts, mods: dict, units: dict):
+    add = _geometry_add(f, units)
     g = mods.get("gumline")
     s, why = _st(g)
     if s == "unavailable":
-        f.add("gumline", "Gum line", "unavailable", None, s, why, key="gum.length")
+        add("gumline", "Gum line", None, None, s, why, key="gum.length")
     else:
         v = g["values"]
-        f.add("gumline", "Gum line length", v["length_mm"], "mm", s, why, key="gum.length")
+        add("gumline", "Gum line length", v["length_mm"], "mm", s, why, key="gum.length")
         f.add("gumline", "Gum line closed", "yes" if v["closed"] else "no", None, s, key="gum.closed")
     m = mods.get("margin")
     s, why = _st(m)
     if s == "unavailable":
-        f.add("margin", "Margin", "unavailable", None, s, why, key="margin.length")
+        add("margin", "Margin", None, None, s, why, key="margin.length")
     else:
         v = m["values"]
-        f.add("margin", "Margin length", v["length_mm"], "mm", s, why, key="margin.length")
-        f.add("margin", "Margin mean deviation", v["mean_deviation_mm"], "mm", s, why, key="margin.mean_dev")
-        f.add("margin", "Margin max deviation", v["max_deviation_mm"], "mm", s, why, key="margin.max_dev")
+        add("margin", "Margin length", v["length_mm"], "mm", s, why, key="margin.length")
+        add("margin", "Margin mean deviation", v["mean_deviation_mm"], "mm", s, why, key="margin.mean_dev")
+        add("margin", "Margin max deviation", v["max_deviation_mm"], "mm", s, why, key="margin.max_dev")
         if "coverage" in v:
-            f.add("margin", "Margin candidate coverage", round(v["coverage"] * 100), "%", s, why,
+            add("margin", "Margin candidate coverage", round(v["coverage"] * 100), "%", s, why,
                   key="margin.coverage")
         f.add("margin", "Margin edited by the user", "yes" if v.get("edited_by_user") else "no", None, s,
               key="margin.edited")
@@ -107,35 +176,41 @@ def _modules(f: Facts, mods: dict):
         sv = ((c or {}).get("values") or {}).get(side)
         if not sv:
             s, why = _st(c)
-            f.add("contacts", f"{side.capitalize()} contact", "unavailable", None, "unavailable",
+            add("contacts", f"{side.capitalize()} contact", None, None, "unavailable",
                   why or "module not run", key=f"contact.{side}.gap")
         elif sv["status"] == "unavailable":
-            f.add("contacts", f"{side.capitalize()} contact", "unavailable", None, "unavailable", sv["reason"],
+            add("contacts", f"{side.capitalize()} contact", None, None, "unavailable", sv["reason"],
                   key=f"contact.{side}.gap")
         else:
             f.add("contacts", f"{side.capitalize()} neighbour (FDI)", sv["neighbour_fdi"], None, sv["status"],
                   key=f"contact.{side}.fdi")
-            f.add("contacts", f"{side.capitalize()} minimum gap", sv["min_gap_mm"], "mm", sv["status"], sv["reason"],
+            add("contacts", f"{side.capitalize()} minimum gap", sv["min_gap_mm"], "mm", sv["status"], sv["reason"],
                   key=f"contact.{side}.gap")
-            f.add("contacts", f"{side.capitalize()} area within {sv['tolerance_mm']} mm",
+            add("contacts", f"{side.capitalize()} area within tolerance",
                   sv["area_within_tolerance_mm2"], "mm²", sv["status"], key=f"contact.{side}.area")
+            add("contacts", f"{side.capitalize()} tolerance", sv["tolerance_mm"], "mm", sv["status"],
+                key=f"contact.{side}.tolerance")
+            if sv.get("shared_boundary_mm", 0) > 0:
+                add("contacts", f"{side.capitalize()} joined scan surfaces, shared boundary",
+                    sv["shared_boundary_mm"], "mm", "low_confidence",
+                    "A shared scan boundary limits interpretation of the physical gap.", key=f"contact.{side}.joined")
     i = mods.get("insertion")
     s, why = _st(i)
     if s == "unavailable":
-        f.add("insertion", "Insertion direction", "unavailable", None, s, why, key="ins.angle")
+        add("insertion", "Insertion direction", None, None, s, why, key="ins.angle")
     else:
         v = i["values"]
-        f.add("insertion", "Insertion direction angle to occlusal axis", v["angle_to_occlusal_axis_deg"], "°", s,
+        add("insertion", "Insertion direction angle to occlusal axis", v["angle_to_occlusal_axis_deg"], "°", s,
               why, key="ins.angle")
         f.add("insertion", "Insertion direction angle to tooth long axis", v["angle_to_long_axis_deg"], "°", s,
               key="ins.long")
-        f.add("insertion", "Residual undercut area along that direction", v["residual_undercut_area_mm2"], "mm²",
+        add("insertion", "Residual undercut area along that direction", v["residual_undercut_area_mm2"], "mm²",
               s, key="ins.residual")
     u = mods.get("undercut")
     s, why = _st(u)
     if s == "unavailable":
-        f.add("undercut", "Undercut", "unavailable", None, s, why, key="uc.area")
+        add("undercut", "Undercut", None, None, s, why, key="uc.area")
     else:
         v = u["values"]
-        f.add("undercut", "Undercut area", v["area_mm2"], "mm²", s, why, key="uc.area")
-        f.add("undercut", "Undercut maximum depth", v["max_depth_mm"], "mm", s, key="uc.depth")
+        add("undercut", "Undercut area", v["area_mm2"], "mm²", s, why, key="uc.area")
+        add("undercut", "Undercut maximum depth", v["max_depth_mm"], "mm", s, key="uc.depth")

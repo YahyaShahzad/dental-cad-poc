@@ -70,7 +70,8 @@ if socket.socket().connect_ex(('127.0.0.1', PORT)) == 0:
     raise SystemExit('The server is already running from an earlier run of this cell; go on with cell 5.')
 LOG = open('/kaggle/working/seg_server.log', 'w')
 server = subprocess.Popen([sys.executable, '-u', SERVER, '--ckpt', CKPT, '--engine', ENGINE, '--port', str(PORT)],
-                          env={**os.environ, 'REMOTE_SEG_TOKEN': TOKEN}, stdout=LOG, stderr=subprocess.STDOUT)
+                          env={**os.environ, 'REMOTE_SEG_TOKEN': TOKEN}, stdout=LOG, stderr=subprocess.STDOUT,
+                          start_new_session=True)  # own session: stopping a cell no longer kills the server
 for _ in range(180):
     time.sleep(1)
     text = open('/kaggle/working/seg_server.log').read()
@@ -121,13 +122,15 @@ if not os.path.exists(CF):
     urllib.request.urlretrieve('https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64', CF)
     os.chmod(CF, os.stat(CF).st_mode | stat.S_IEXEC)
 
-def start_tunnel(cmd, logname, pattern, wait=60):
+def start_tunnel(cmd, logname, pattern, wait=60, ready=None):
     log = f'/kaggle/working/{logname}'
-    p = subprocess.Popen(cmd, stdout=open(log, 'w'), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+    p = subprocess.Popen(cmd, stdout=open(log, 'w'), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                         start_new_session=True)
     for _ in range(wait):
         time.sleep(1)
-        m = re.search(pattern, open(log).read())
-        if m:
+        text = open(log).read()
+        m = re.search(pattern, text)
+        if m and (ready is None or ready in text):  # Cloudflare prints the address before the tunnel is live
             return p, m.group(0)
         if p.poll() is not None:
             break
@@ -139,8 +142,9 @@ URL = None
 for attempt, pause in enumerate([0, 20, 40, 60]):
     time.sleep(pause)
     print(f'Cloudflare attempt {attempt + 1}...')
-    tunnel, URL = start_tunnel([CF, 'tunnel', '--no-autoupdate', '--url', f'http://127.0.0.1:{PORT}'],
-                               'tunnel.log', r'https://[a-z0-9-]+\\.trycloudflare\\.com')
+    # http2 (TCP): QUIC/UDP is often blocked on Colab/Kaggle and the address then never goes live (2026-12-15)
+    tunnel, URL = start_tunnel([CF, 'tunnel', '--no-autoupdate', '--protocol', 'http2', '--url', f'http://127.0.0.1:{PORT}'],
+                               'tunnel.log', r'https://[a-z0-9-]+\\.trycloudflare\\.com', ready='Registered tunnel connection')
     if URL:
         break
 if not URL:
@@ -148,7 +152,7 @@ if not URL:
     subprocess.run('mkdir -p ~/.ssh && (test -f ~/.ssh/id_ed25519 || ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519)', shell=True)
     tunnel, URL = start_tunnel(['ssh', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ServerAliveInterval=30',
                                 '-R', f'80:127.0.0.1:{PORT}', 'nokey@localhost.run'],
-                               'tunnel.log', r'https://[a-z0-9-]+\\.lhr\\.life')
+                               'tunnel.log', r'https://[a-z0-9.-]+\\.lhr\\.life')
 assert URL, 'No tunnel could be opened; run this cell again in a few minutes'
 print('=' * 78)
 print('Tunnel address:', URL)

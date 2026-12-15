@@ -1,0 +1,15 @@
+# Optional Kaggle GPU segmentation (docs/KAGGLE_GPU.md). Only worker-cpu-seg gets an outgoing route.
+# Use with: --env-file .env.local-dev --env-file .env.local-gpu -f docker-compose.local-dev.yml ... -f docker-compose.local-gpu.yml
+# Remove this file from the command to go back to fully local CPU segmentation.
+services:
+  worker-cpu-seg:
+    environment:
+      SEGMENTATION_BACKEND: remote
+      REMOTE_SEG_TOKEN: ${DENTAL_DEV_REMOTE_SEG_TOKEN:?Use --env-file .env.local-gpu}
+      REMOTE_SEG_FALLBACK: local
+    dns: !reset []
+    networks: [local, seg-egress]
+
+networks:
+  seg-egress:
+    enable_ipv6: false

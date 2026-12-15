@@ -28,6 +28,12 @@ REDIS_URL_KEY = "remote_seg:url"
 PROTOCOL = 1
 POLL_S = 2.0
 HTTP_TIMEOUT_S = 60
+SLOW_TIMEOUT_S = 600   # upload, status polls and result through a throttled free tunnel (2026-12-15)
+POLL_RETRIES = 5       # transient timeouts on idempotent GETs before falling back
+
+
+class RemoteStopped(Exception):
+    """The remote job was stopped (Stop button) or cancelled on the server."""
 
 
 class RemoteUnavailable(Exception):
@@ -85,7 +91,19 @@ class RemoteClient:
         self.url = url.rstrip("/")
         self.token = token
 
-    def _req(self, method: str, path: str, data: bytes | None = None) -> Response:
+    def _req(self, method: str, path: str, data: bytes | None = None, *, timeout: float | None = None,
+             retries: int = 0) -> Response:
+        """Retries transient network errors `retries` times (idempotent GETs only; never the POST that creates a job).
+        Free tunnels (localhost.run) throttle requests by up to a minute, so uploads and results get a long timeout."""
+        for attempt in range(retries + 1):
+            try:
+                return self._req_once(method, path, data, timeout or HTTP_TIMEOUT_S)
+            except RemoteUnavailable as e:
+                if attempt == retries or "not reachable" not in str(e):
+                    raise
+                time.sleep(min(5 * (attempt + 1), 30))
+
+    def _req_once(self, method: str, path: str, data: bytes | None, timeout: float) -> Response:
         """Standard library HTTP (the worker image gets no new dependencies; code-only updates on the PC)."""
         import urllib.error
         import urllib.request
@@ -94,7 +112,7 @@ class RemoteClient:
             headers["Content-Type"] = "application/octet-stream"
         req = urllib.request.Request(self.url + path, data=data, method=method, headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_S) as r:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
                 resp = Response(r.status, r.read())
         except urllib.error.HTTPError as e:
             resp = Response(e.code, e.read() or b"")
@@ -118,17 +136,29 @@ class RemoteClient:
             raise RemoteUnavailable(f"remote server runs an unapproved model: {h.get('model_version')}")
         return h
 
-    def segment(self, V: np.ndarray, F: np.ndarray, jaw: str, on_progress=None) -> SimpleNamespace:
+    def cancel(self, job_id: str) -> None:
+        """Best effort: asks the server to drop a queued or running job (older servers answer 501; ignored)."""
+        try:
+            self._req_once("DELETE", f"/jobs/{job_id}", None, HTTP_TIMEOUT_S)
+        except Exception as e:
+            log.warning("could not cancel remote job %s: %s", job_id, e)
+
+    def segment(self, V: np.ndarray, F: np.ndarray, jaw: str, on_progress=None, should_stop=None) -> SimpleNamespace:
         from dental_ai.io import faces_hash
         buf = io.BytesIO()
         np.savez_compressed(buf, V=np.asarray(V, np.float64), F=np.asarray(F, np.int64), jaw=np.array(jaw))
-        r = self._req("POST", "/jobs", data=buf.getvalue())
+        r = self._req("POST", "/jobs", data=buf.getvalue(), timeout=SLOW_TIMEOUT_S)
         if r.status_code != 202:
             raise RuntimeError(f"remote server rejected the scan: HTTP {r.status_code} {r.text[:200]}")
         job_id = r.json()["id"]
         last = -1
         while True:
-            st = self._req("GET", f"/jobs/{job_id}").json()
+            if should_stop and should_stop():
+                self.cancel(job_id)
+                raise RemoteStopped("Stopped by the user")
+            st = self._req("GET", f"/jobs/{job_id}", timeout=SLOW_TIMEOUT_S, retries=POLL_RETRIES).json()
+            if st["status"] == "cancelled":
+                raise RemoteStopped("the remote GPU job was cancelled")
             if st["status"] == "failed":
                 raise RuntimeError(f"remote segmentation failed: {st.get('error')}")
             if st["status"] == "done":
@@ -137,7 +167,7 @@ class RemoteClient:
                 last = st.get("passes", 0)
                 on_progress(st["status"], last)
             time.sleep(POLL_S)
-        r = self._req("GET", f"/jobs/{job_id}/result")
+        r = self._req("GET", f"/jobs/{job_id}/result", timeout=SLOW_TIMEOUT_S, retries=POLL_RETRIES)
         if r.status_code != 200:
             raise RemoteUnavailable(f"could not fetch the remote result: HTTP {r.status_code}")
         z = np.load(io.BytesIO(r.content), allow_pickle=False)
@@ -155,7 +185,12 @@ class RemoteClient:
         summary = meta["summary"]
         summary["segmentation_backend"] = "remote"
         summary["remote"] = {"gpu": meta.get("gpu"), "torch": meta.get("torch"), "url_host": self.url.split("/")[2]}
-        return SimpleNamespace(labels=arrays["labels"].astype(np.uint8), labels_raw=arrays["labels_raw"].astype(np.uint8),
+        extra = {k: z[k] for k in ("labels_clean", "labels_baseline", "transfer_src", "transfer_dist", "margin")
+                 if k in z.files and len(z[k]) == n}
+        extra["probs16"] = z["probs16"] if "probs16" in z.files else None
+        return SimpleNamespace(**{k: extra.get(k) for k in ("labels_clean", "labels_baseline", "transfer_src",
+                                                             "transfer_dist", "margin", "probs16")},
+                               labels=arrays["labels"].astype(np.uint8), labels_raw=arrays["labels_raw"].astype(np.uint8),
                                confidence=arrays["confidence"].astype(np.float32),
                                excluded=arrays["excluded"].astype(bool), teeth=meta["teeth"], summary=summary,
                                model_version=meta["model_version"],

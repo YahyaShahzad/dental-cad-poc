@@ -1,0 +1,16 @@
+%% As built 2026-12-15: ERD change since migration 0002 (only job.type values changed; no new tables)
+erDiagram
+  DENTAL_CASE ||--o{ JOB : has
+  SCAN ||--o{ JOB : "segmentation input"
+  JOB ||--o{ TOOTH_REGION : "segmentation output"
+  JOB {
+    uuid job_id PK
+    uuid case_id FK
+    string type "CHECK adds 'dimensions' (migration 0003_dimensions_job)"
+    string status
+    json params "dimension_inputs for dimensions jobs"
+    string model_version
+    timestamp started_at
+    timestamp finished_at
+    string error
+  }

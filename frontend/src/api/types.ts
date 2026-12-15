@@ -2,6 +2,7 @@ import type {
   AnalysisBundle, AuditEntry, AuditFilters, Case, CaseSummary, ExportResult, JobSummary, MaterialRule, NewCaseInput,
   Notification, Report, ReviewInfo, Role, Segmentation, Usage, User, Vec3,
 } from '../types/api'
+import type { AnalysisOptions, DimensionsAnalysis, DimensionsResult } from '../types/dimensions'
 
 /** Error shape of API_SPECIFICATION §1: { error: { code, message, details } }. */
 export class ApiError extends Error {
@@ -29,17 +30,21 @@ export interface Api {
   listCases(status?: string): Promise<CaseSummary[]>
   getCase(caseId: string): Promise<Case>
   createCase(input: NewCaseInput, onProgress?: (fraction: number) => void): Promise<Case>
-  confirmTarget(caseId: string, targetFdi: number): Promise<Case>
+  confirmTarget(caseId: string, targetFdi: number, options?: AnalysisOptions): Promise<Case>
   // JobController
   getJob(jobId: string): Promise<JobSummary>
   retryJob(jobId: string): Promise<JobSummary>
+  /** Stops the case's queued and running jobs; they can be retried. */
+  stopCase(caseId: string): Promise<void>
   listNotifications(): Promise<Notification[]>
   markNotificationRead(id: string): Promise<void>
   // Segmentation outputs
   getSegmentation(caseId: string, scanId: string): Promise<Segmentation>
   // AnalysisController
-  runAnalysis(caseId: string, modules?: string[], options?: { labels?: 'clean' | 'raw'; insertion_direction?: Vec3 }): Promise<JobSummary[]>
+  runAnalysis(caseId: string, modules?: string[], options?: AnalysisOptions): Promise<JobSummary[]>
   getAnalysis(caseId: string): Promise<AnalysisBundle>
+  getDimensions(caseId: string, signal?: AbortSignal): Promise<DimensionsAnalysis | null>
+  getDimensionsResult(jobId: string, signal?: AbortSignal): Promise<DimensionsResult>
   getReport(caseId: string): Promise<Report>
   // DesignController
   saveMargin(designId: string, controlPoints: Vec3[]): Promise<AnalysisBundle['margin']>

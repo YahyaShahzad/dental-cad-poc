@@ -1,0 +1,28 @@
+%% As built 2026-12-15: local development deployment (docker-compose.local-dev.yml + local-frontend + local-report)
+flowchart LR
+  user["Browser (Chrome)<br/>127.0.0.1:15173"]
+  subgraph ingress_net["network: ingress"]
+    fe["frontend<br/>nginx proxy + React/Three.js build<br/>(frontend/dist, VITE_API_MODE=real)"]
+  end
+  subgraph local_net["network: local (internal, no internet)"]
+    api["api<br/>FastAPI controllers, services"]
+    worker["worker (queue cpu)<br/>analysis chain, dimensions,<br/>report, export"]
+    seg["worker-cpu-seg (queue gpu)<br/>DilatedToothSegNet epoch 35<br/>CPU segmentation"]
+    ollama["ollama (optional overlay)<br/>qwen2.5:3b, read-only model store<br/>6 GB / 6 CPU cap, no published port"]
+    pg[("postgres 16")]
+    redis[("redis 7")]
+    minio[("minio")]
+  end
+  user -->|HTTP loopback| fe
+  fe -->|/api/v1| api
+  fe -->|signed URLs| minio
+  api --> pg
+  api --> minio
+  api -->|enqueue| redis
+  redis --> worker
+  redis --> seg
+  worker --> pg
+  worker --> minio
+  seg --> pg
+  seg --> minio
+  worker -->|/api/chat, one section per call| ollama

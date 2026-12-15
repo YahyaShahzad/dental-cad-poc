@@ -7,9 +7,9 @@ for missing inputs), and the report always runs last."""
 from sqlalchemy.orm import Session
 
 from ..domain.models import Case, Job, User
-from . import job_queue
+from . import dimensions_service, job_queue
 
-ORDER = ("gumline", "margin", "contacts", "insertion", "undercut", "report")
+ORDER = ("gumline", "margin", "contacts", "insertion", "undercut", "dimensions", "report")
 
 
 def start(db: Session, case: Case, user: User | None, modules=None, options: dict | None = None) -> list[Job]:
@@ -18,7 +18,13 @@ def start(db: Session, case: Case, user: User | None, modules=None, options: dic
         modules.append("report")
     params = {"target_fdi": case.target_fdi, "options": options or {},
               "requested_by": str(user.user_id) if user else None}
-    return [job_queue.create(db, case.case_id, m, params) for m in modules]
+    jobs = []
+    for m in modules:
+        job = (dimensions_service.create(db, case, options or {}) if m == dimensions_service.MODULE
+               else job_queue.create(db, case.case_id, m, params))
+        if job is not None:
+            jobs.append(job)
+    return jobs
 
 
 def enqueue(jobs: list[Job]) -> None:

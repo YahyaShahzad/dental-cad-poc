@@ -3,6 +3,7 @@ import { api } from '../api'
 import { Button, MockNotice, NotInPoc, Spinner, ValueBadge, bytes, useAction } from '../components/ui'
 import type { AnalysisBundle, Case, ContactSide, ExportFile, ValueStatus } from '../types/api'
 import type { LoadedScan } from '../viewer/ViewerCanvas'
+import { MOCK_MM, formatLength, mmScale, type DisplayUnits } from './dimensions'
 
 const Check = ({ ok = true, children }: { ok?: boolean; children: React.ReactNode }) => (
   <p className={`check ${ok ? '' : 'bad'}`}><span>{ok ? '✓' : '✗'}</span><span>{children}</span></p>
@@ -11,6 +12,10 @@ const Check = ({ ok = true, children }: { ok?: boolean; children: React.ReactNod
 const STEP_LABEL: Record<string, string> = {
   base_removal: 'Flat base removed before inference', connected_component_cleanup: 'Connected-component clean-up',
   smooth_probs: 'Probability smoothing', smooth_labels: 'Label smoothing', split_incisors: 'Central incisors split',
+  transfer_closest_triangle: 'Labels transferred by closest simplified triangle',
+  transfer_closest_triangle_excluded_to_gum: 'Labels transferred by closest simplified triangle; removed base set to gum',
+  transfer_nearest_centroid_excluded_to_gum: 'Labels transferred by nearest centroid; removed base set to gum',
+  boundary_refinement: 'Tooth boundaries refined on the original mesh (graph cut)',
 }
 const stepLabel = (s: string) => STEP_LABEL[s] ?? (s.startsWith('min_faces') ? `Regions under ${s.split('<')[1] ?? 100} faces → gum` : s.startsWith('low') ? `Low-confidence faces → gum (${s})` : s)
 
@@ -18,6 +23,7 @@ const stepLabel = (s: string) => STEP_LABEL[s] ?? (s.startsWith('min_faces') ? `
 interface SegProps {
   c: Case; scans: LoadedScan[] | null; selected: number | null; setSelected: (n: number) => void
   confirmed: boolean; onConfirm: () => void; running: boolean
+  confirming: boolean
   rawLabels: boolean; setRawLabels: (v: boolean) => void; segColors: boolean; setSegColors: (v: boolean) => void
   gumOn: boolean; setGumOn: (v: boolean) => void; analysis?: AnalysisBundle
 }
@@ -27,6 +33,7 @@ export function SegmentStep(p: SegProps) {
   const matched = c.target_match?.matched
   const mock = scans?.some(s => s.seg?.mock)
   const gl = p.analysis?.gumline
+  const glUnits = mock ? MOCK_MM : (gl as { display_units?: DisplayUnits } | undefined)?.display_units
   return (
     <div className="step-panel">
       <h3>1 · Segmentation &amp; target tooth</h3>
@@ -44,7 +51,7 @@ export function SegmentStep(p: SegProps) {
         </label>
         <p className="caption">Click a tooth in the 3D view to select or correct it. Overrides are logged.</p>
         {(!p.confirmed || p.selected !== c.target_fdi) && (
-          <Button variant="primary" onClick={p.onConfirm} disabled={p.selected === null} style={{ marginTop: 10, width: '100%' }}>
+          <Button variant="primary" onClick={p.onConfirm} disabled={p.confirming || p.selected === null} style={{ marginTop: 10, width: '100%' }}>
             {p.selected === c.target_fdi ? `Confirm tooth ${p.selected}` : `Change target to ${p.selected}`}
           </Button>
         )}
@@ -55,7 +62,7 @@ export function SegmentStep(p: SegProps) {
           <label className="toggle"><input type="checkbox" checked={p.segColors} onChange={e => p.setSegColors(e.target.checked)} /> Segmentation colours</label>
           <label className="toggle"><input type="checkbox" checked={p.rawLabels} onChange={e => p.setRawLabels(e.target.checked)} disabled={!scans?.some(s => s.labelsRaw)} /> Raw labels (before clean-up)</label>
           <label className="toggle"><input type="checkbox" checked={p.gumOn} onChange={e => p.setGumOn(e.target.checked)} disabled={!gl || gl.status === 'unavailable'} /> Gum line
-            {gl && gl.status !== 'unavailable' && <span className="muted"> · {gl.values.loops[0]?.length_mm} mm</span>} {gl && <ValueBadge status={gl.status} />}</label>
+            {gl && gl.status !== 'unavailable' && <span className="muted"> · {formatLength(gl.values.loops[0]?.length_mm, glUnits, 1, 1)}</span>} {gl && <ValueBadge status={gl.status} />}</label>
         </div>
 
         {scans?.map(s => s.seg && (
@@ -99,8 +106,8 @@ function ScanDetails({ c }: { c: Case }) {
           {s.metadata ? <>
             <dt>Vertices</dt><dd>{s.metadata.vertices.toLocaleString()}</dd>
             <dt>Faces</dt><dd>{s.metadata.faces.toLocaleString()}</dd>
-            <dt>Extents</dt><dd>{s.metadata.extents_mm.map(v => v.toFixed(1)).join(' × ')} mm</dd>
-            <dt>Units</dt><dd>{s.metadata.units_check === 'ok' ? 'mm ✓' : s.metadata.units_check}</dd>
+            <dt>Extents</dt><dd>{s.metadata.extents_mm.map(v => v.toFixed(1)).join(' × ')} {api.mode === 'mock' ? 'mm' : 'native units'}</dd>
+            <dt>Scale check</dt><dd>{s.metadata.units_check === 'ok' ? 'Plausible' : s.metadata.units_check}</dd>
           </> : <><dt>Mesh</dt><dd className="muted">not parsed yet</dd></>}
         </dl>
       ))}
@@ -118,6 +125,9 @@ export function MarginStep(p: MarginProps) {
   const a = p.analysis
   const m = a?.margin, ins = a?.insertion, u = a?.undercut, ct = a?.contacts
   const mock = Object.values(a ?? {}).some(v => (v as { mock?: boolean })?.mock)
+  const units: DisplayUnits | undefined = mock ? MOCK_MM
+    : [m, u, ct, ins].map(r => (r as { display_units?: DisplayUnits } | undefined)?.display_units).find(Boolean)
+  const mmFactor = mmScale(units)
   const ok = (s?: ValueStatus) => s === 'measured' || s === 'estimated'
   return (
     <div className="step-panel">
@@ -128,7 +138,9 @@ export function MarginStep(p: MarginProps) {
         ? <Check ok={false}>Margin not found: {m.reason}</Check>
         : <>
           <Check ok={m.values.closed}>Margin line: {m.values.closed ? 'closed, smooth curve' : 'open curve'} {m.status !== 'estimated' && <ValueBadge status={m.status} />}</Check>
-          <Check ok={m.values.mean_deviation_mm <= 0.25}>Mean deviation {m.values.mean_deviation_mm.toFixed(2)} mm <span className="muted">(target ≤ 0.25 mm)</span></Check>
+          {mmFactor
+            ? <Check ok={m.values.mean_deviation_mm * mmFactor <= 0.25}>Mean deviation {formatLength(m.values.mean_deviation_mm, units)} <span className="muted">(target ≤ 0.25 mm)</span></Check>
+            : <p className="caption">Mean deviation {formatLength(m.values.mean_deviation_mm, units)} <span className="muted">(0.25 mm target not assessed: units unconfirmed)</span></p>}
           {m.values.edited_by_user && <p className="caption">Edited by hand · version {m.values.version}</p>}
         </>)}
       {ins && (ok(ins.status)
@@ -148,7 +160,7 @@ export function MarginStep(p: MarginProps) {
           <h5>Undercuts <ValueBadge status={u.status} /></h5>
           <label className="toggle"><input type="checkbox" checked={p.mapOn} onChange={e => p.setMapOn(e.target.checked)} disabled={u.status === 'unavailable'} /> Show on the colour map</label>
           {u.status === 'unavailable' ? <p className="caption">{u.reason}</p> : (
-            <dl className="scan-dl"><dt>Area</dt><dd>{u.values.area_mm2} mm²</dd><dt>Max depth</dt><dd>{u.values.max_depth_mm} mm</dd>
+            <dl className="scan-dl"><dt>Area</dt><dd>{formatLength(u.values.area_mm2, units, 2)}</dd><dt>Max depth</dt><dd>{formatLength(u.values.max_depth_mm, units, 1, 3)}</dd>
               {ins && ok(ins.status) && <><dt>Tilt to long axis</dt><dd>{ins.values.angle_to_long_axis_deg}°</dd></>}</dl>
           )}
         </div>
@@ -156,8 +168,8 @@ export function MarginStep(p: MarginProps) {
       {ct && (
         <div className="poc-block">
           <h5>Contacts</h5>
-          <ContactRow label="Mesial" s={ct.values.mesial} color="#7c3aed" />
-          <ContactRow label="Distal" s={ct.values.distal} color="#d97706" />
+          <ContactRow label="Mesial" s={ct.values.mesial} color="#7c3aed" units={units} />
+          <ContactRow label="Distal" s={ct.values.distal} color="#d97706" units={units} />
         </div>
       )}
       {a && <Button size="sm" onClick={p.onRerun} style={{ marginTop: 12 }}>Re-run analysis</Button>}
@@ -166,13 +178,13 @@ export function MarginStep(p: MarginProps) {
   )
 }
 
-function ContactRow({ label, s, color }: { label: string; s: ContactSide; color: string }) {
+function ContactRow({ label, s, color, units }: { label: string; s: ContactSide; color: string; units?: DisplayUnits }) {
   return (
     <div className="contact-row">
       <i style={{ background: color }} />
       <div>
         <b>{label}</b>{s.neighbour_fdi ? ` · tooth ${s.neighbour_fdi}` : ''} <ValueBadge status={s.status} />
-        <div className="caption">{s.status === 'unavailable' ? s.reason : `min gap ${s.min_gap_mm?.toFixed(2)} mm${s.tolerance_mm ? ` (tolerance ${s.tolerance_mm} mm)` : ''}`}</div>
+        <div className="caption">{s.status === 'unavailable' ? s.reason : `min gap ${formatLength(s.min_gap_mm, units)}${s.tolerance_mm ? ` (tolerance ${formatLength(s.tolerance_mm, units)})` : ''}`}</div>
       </div>
     </div>
   )

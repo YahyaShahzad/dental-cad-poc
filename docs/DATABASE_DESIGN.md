@@ -106,3 +106,8 @@ Deferred (documented only, not built in the POC):
 ## 6. Seed data
 
 One lab, one plan "Starter" (50 cases/month, sample), one active subscription, users: a lab technician, a lab admin, a platform admin (names from prototypes are sample values), three material rules (Zirconia 0.50, Metal 0.30, PFM 0.50 mm min thickness, "datasheet (placeholder)").
+
+
+## As built (2026-12-15)
+
+Where this document differs from the code, `docs/AS_BUILT.md` describes what was built. Migration `0003_dimensions_job` adds `dimensions` to the `job.type` CHECK; no new tables (`docs/diagrams/erd-delta.mmd`).

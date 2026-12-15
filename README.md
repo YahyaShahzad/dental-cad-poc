@@ -4,6 +4,7 @@ Research prototype around the trained DilatedToothSegNet (epoch 35). Not a medic
 
 - Plan and specs: `docs/` (start with `REFERENCE_ANALYSIS.md`; decisions in `DECISIONS.md`; API as built in `API_SPECIFICATION.md` §11).
 - Rules for contributors and coding agents: `CLAUDE.md`.
+- Problems running it, or need help: `HELP.md`. Demo steps: `docs/DEMO.md`. What was built: `docs/AS_BUILT.md`.
 
 ## Getting started for teammates
 

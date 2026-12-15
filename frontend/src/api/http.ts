@@ -15,8 +15,8 @@ export function normaliseAnalysis(raw: Record<string, { job: JobSummary; result:
 
 const BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? '/api/v1'
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const init: RequestInit = { method, credentials: 'include', headers: {} }
+async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const init: RequestInit = { method, credentials: 'include', headers: {}, signal }
   if (body !== undefined) {
     init.body = JSON.stringify(body)
     ;(init.headers as Record<string, string>)['Content-Type'] = 'application/json'
@@ -74,20 +74,30 @@ export const httpApi: Api = {
       xhr.send(fd)
     }),
   // As built: → {changed, jobs, case}
-  confirmTarget: (id, target_fdi) => call<{ case: Case }>('POST', `/cases/${id}/target`, { target_fdi, confirmed: true, run_analysis: true }).then(r => r.case),
+  confirmTarget: (id, target_fdi, options) =>
+    call<{ case: Case }>('POST', `/cases/${id}/target`, { target_fdi, confirmed: true, run_analysis: true, options }).then(r => r.case),
 
   getJob: id => call('GET', `/jobs/${id}`),
   retryJob: id => call('POST', `/jobs/${id}/retry`),
+  // As built: → {stopped: JobSummary[], case}
+  stopCase: id => call('POST', `/cases/${id}/stop`).then(() => undefined),
   listNotifications: () => call('GET', '/notifications'),
   markNotificationRead: id => call('POST', `/notifications/${id}/read`),
 
   getSegmentation: (caseId, scanId) => call('GET', `/cases/${caseId}/segmentation` + q({ scan_id: scanId })),
 
-  runAnalysis: (caseId, modules, options) => call<{ jobs: any[] }>('POST', `/cases/${caseId}/analysis`, { modules, options }).then(r => r.jobs),
+  runAnalysis: (caseId, modules, options) => call<{ jobs: JobSummary[] }>('POST', `/cases/${caseId}/analysis`, { modules, options }).then(r => r.jobs),
   getAnalysis: caseId => call<Record<string, { job: JobSummary; result: any } | null>>('GET', `/cases/${caseId}/analysis`).then(normaliseAnalysis),
+  getDimensions: (caseId, signal) => call('GET', `/cases/${caseId}/analysis/dimensions`, undefined, signal),
+  getDimensionsResult: (jobId, signal) => call('GET', `/jobs/${jobId}/result`, undefined, signal),
   // API note: the spec gives report.json_url inside the analysis bundle; this helper follows that link.
   getReport: async caseId => {
-    const a: any = normaliseAnalysis(await call('GET', `/cases/${caseId}/analysis`))
+    const a = normaliseAnalysis(await call('GET', `/cases/${caseId}/analysis`))
+    const job = a.jobs?.report
+    if (job?.status === 'queued' || job?.status === 'running')
+      throw new ApiError(409, 'report_pending', job.status === 'queued' ? 'Report generation queued…' : 'Generating report…')
+    if (job?.status === 'failed' || job?.status === 'cancelled')
+      throw new ApiError(409, 'report_failed', job.error ?? 'Report generation did not finish.')
     const url = a?.report?.values?.json_url
     if (!url) throw new ApiError(404, 'not_found', 'No report has been generated for this case yet.')
     return parse(await fetch(url, { credentials: 'include' }))
@@ -124,9 +134,16 @@ export const httpApi: Api = {
   auditFilters: () => call('GET', '/admin/audit/filters'),
   getWorkers: () => call('GET', '/system/workers'),
 
-  getMaterialRules: () => call('GET', '/platform/material-rules'),
+  // As built: the stub returns {material, min_thickness, cement_gap: null, contact_tolerance: null, source}
+  getMaterialRules: () => call<any[]>('GET', '/platform/material-rules').then(rs => rs.map(r => ({
+    material: r.material, source: r.source ?? '',
+    min_thickness_mm: r.min_thickness_mm ?? r.min_thickness ?? null,
+    cement_gap_mm: r.cement_gap_mm ?? r.cement_gap ?? null,
+    contact_tol_mm: r.contact_tol_mm ?? r.contact_tolerance ?? null,
+  }))),
   saveMaterialRules: rules => call('PUT', '/platform/material-rules', { rules }),
-  getTemplates: () => call('GET', '/platform/templates'),
+  // As built: the stub returns [{template_id, fdi, mesh_key}]
+  getTemplates: () => call<any[]>('GET', '/platform/templates').then(ts => ts.map(t => (typeof t === 'string' ? t : `FDI ${t.fdi}`))),
   updateTemplates: () => call('POST', '/platform/templates', {}),
 
   getReview: token => call('GET', `/review/${token}`),

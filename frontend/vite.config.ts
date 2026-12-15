@@ -2,11 +2,12 @@ import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 // Dev only: serves the project's sample scans (1/..4/{upper,lower}.stl) at /mock-samples for the mock API.
 // MOCK_SAMPLES_DIR defaults to the project-files folder two levels above frontend/.
 function mockSamples(): Plugin {
-  const dir = path.resolve(process.env.MOCK_SAMPLES_DIR ?? path.resolve(__dirname, '../..'))
+  const dir = path.resolve(process.env.MOCK_SAMPLES_DIR ?? fileURLToPath(new URL('../../', import.meta.url)))
   type Mw = (req: { url?: string }, res: import('node:http').ServerResponse, next: () => void) => void
   const serve: Mw = (req, res, next) => {
         const m = /^\/([1-4])\/(upper|lower)\.stl$/.exec(req.url ?? '')

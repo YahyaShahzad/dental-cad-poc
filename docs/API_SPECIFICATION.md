@@ -156,3 +156,8 @@ These are additions to the sections above; nothing above was removed or renamed.
   - N10 `GET /review/demo` returns a seeded read of the demo lab's newest case; other tokens 404; approve/comment stay 501.
   - Margin edits: `PUT /designs/{id}/margin` returns the new design `{design_id, version, parent_id, status, margin: <result>, jobs: [job_id…]}` and re-runs insertion, undercut and report against the edited margin. The latest margin is `Case.latest_design` → `GET /designs/{id}`; `GET /cases/{id}/analysis` `margin` shows the detected (job) result.
   - Any result with `values.files` gets `values.urls` and `values.<name>_url` (signed, 15 min) when read through the API.
+
+
+## As built (2026-12-15)
+
+Where this document differs from the code, `docs/AS_BUILT.md` describes what was built: `display_units` on analysis results, report `generation` mode and metrics, object-valued `units` in export metadata (§3). Dimensions endpoints: `docs/ANATOMICAL_DIMENSIONS_API.md`.

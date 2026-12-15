@@ -2,6 +2,7 @@
 
 ai_engine stays pure: it gets arrays / file paths and returns arrays / dicts (ARCHITECTURE §3).
 """
+import hashlib
 import logging
 import os
 import tempfile
@@ -18,7 +19,7 @@ from ..config import get_settings
 from ..db.session import session_factory
 from ..domain.models import Case, Job, Scan, ToothRegion
 from ..gateways.storage import get_storage, scan_metadata_key, seg_key, tooth_key
-from ..services import audit_service, case_service, job_queue, notification_service
+from ..services import analysis_service, audit_service, case_service, dimensions_service, job_queue, notification_service
 
 log = logging.getLogger(__name__)
 EXPECTED_PASSES = 61  # 48 orientation candidates + 12 fine-tuning steps + 1 final pass
@@ -51,6 +52,24 @@ def write_progress(job_id, stage: str, fraction: float | None = None, detail: st
                                                       "at": time.time()})
     except Exception:  # progress is best effort
         log.warning("could not write progress for %s", job_id)
+
+
+class JobStopped(Exception):
+    """The user stopped the case (POST /cases/{id}/stop): the job row is already 'cancelled'."""
+
+
+def stop_requested(job_id) -> bool:
+    try:
+        with session() as db:
+            return job_queue.is_cancelled(db, uuid.UUID(str(job_id)))
+    except Exception:  # a database hiccup must not kill a running segmentation
+        log.warning("could not check whether job %s was stopped", job_id)
+        return False
+
+
+def check_stop(job_id) -> None:
+    if stop_requested(job_id):
+        raise JobStopped(job_queue.STOPPED_BY_USER)
 
 
 def fail(job_id: str, message: str) -> None:
@@ -117,11 +136,23 @@ def get_model():
                               mode=s.segmentation_mode)
 
 
+# Per-face arrays added 2026-12-15 (docs/SEGMENTATION_TRANSFER.md). Written when the result carries them; an older
+# remote GPU bundle returns only the four historical arrays.
+EXTRA_ARRAYS = {"labels_clean.u8": ("labels_clean", np.uint8), "labels_baseline.u8": ("labels_baseline", np.uint8),
+                "probs16.f16": ("probs16", np.float16), "transfer_src.i32": ("transfer_src", np.int32),
+                "transfer_dist.f32": ("transfer_dist", np.float32), "margin.f16": ("margin", np.float16)}
+
+
 def _labels_files(res) -> dict[str, bytes]:
-    return {"labels_raw.u8": res.labels_raw.astype(np.uint8).tobytes(),
-            "labels.u8": res.labels.astype(np.uint8).tobytes(),
-            "confidence.f16": res.confidence.astype(np.float16).tobytes(),
-            "excluded.bitmask": np.packbits(res.excluded.astype(bool), bitorder="little").tobytes()}
+    files = {"labels_raw.u8": res.labels_raw.astype(np.uint8).tobytes(),
+             "labels.u8": res.labels.astype(np.uint8).tobytes(),
+             "confidence.f16": res.confidence.astype(np.float16).tobytes(),
+             "excluded.bitmask": np.packbits(res.excluded.astype(bool), bitorder="little").tobytes()}
+    for name, (attr, dtype) in EXTRA_ARRAYS.items():
+        value = getattr(res, attr, None)
+        if value is not None:
+            files[name] = np.ascontiguousarray(value, dtype=dtype).tobytes()
+    return files
 
 
 def segmentation_summary(res, device: str) -> dict:
@@ -145,8 +176,17 @@ def segmentation_summary(res, device: str) -> dict:
                   "swap": s["options"]["swap"]},
         "steps_applied": s["steps_applied"], "teeth_raw_16k": s["teeth_raw_16k"],
         "excluded_faces": int(res.excluded.sum()),
-        "label_encoding": {"labels": "uint8 class per original face (0 = gum)",
+        "label_encoding": {"labels": "uint8 class per original face (0 = gum); clean-up + boundary refinement when "
+                                     "steps_applied lists it",
+                           "labels_raw": "uint8 argmax transferred to the original faces, no clean-up",
+                           "labels_clean": "uint8 clean-up steps without boundary refinement",
+                           "labels_baseline": "uint8 historical nearest-centroid transfer + clean-up (comparison)",
+                           "probs16": "float16 (simplified faces x 17) model probabilities",
+                           "transfer_src": "int32 source simplified triangle per original face (-1 = excluded)",
+                           "transfer_dist": "float32 closest-point distance in native units (NaN = excluded)",
+                           "margin": "float16 top-1 minus top-2 probability per original face",
                            "confidence": "float16 per original face", "excluded": "packbits little-endian"},
+        "transfer": s.get("transfer"), "refinement": s.get("refinement"),
         "teeth": teeth, "forward_passes": s["forward_passes"], "seconds": s["seconds"],
         "segmentation_backend": s.get("segmentation_backend", "local"),
         **({"remote": s["remote"]} if "remote" in s else {}),
@@ -165,8 +205,10 @@ def _run_remote(job_id: str, loaded, jaw: str):
         res = client.segment(loaded.V, loaded.F, jaw, on_progress=lambda status, n: write_progress(
             job_id, "segmenting", min(n / EXPECTED_PASSES, 0.99),
             "waiting for the remote GPU" if status == "queued" else
-            f"remote GPU: model pass {n} of about {EXPECTED_PASSES}"))
+            f"remote GPU: model pass {n} of about {EXPECTED_PASSES}"), should_stop=lambda: stop_requested(job_id))
         return res
+    except rs.RemoteStopped as e:
+        raise JobStopped(str(e)) from e
     except rs.RemoteUnavailable as e:
         if s.remote_seg_fallback == "local":
             log.warning("job %s: remote GPU unavailable (%s); segmenting on this machine", job_id, e)
@@ -185,36 +227,51 @@ def segment(job_id: str) -> None:
         if job.status != "queued":
             return
         scan = _scan_for(db, job)
-        job_queue.set_status(db, job, "running")
+        if not job_queue.set_status(db, job, "running"):
+            db.commit()
+            return
         case_service.refresh_status(db, job.case)
         db.commit()
         jaw, scan_format = scan.jaw, scan.format
         with tempfile.TemporaryDirectory() as tmp:
-            loaded = load_scan(_download_scan(scan, tmp))
+            scan_path = _download_scan(scan, tmp)
+            loaded = load_scan(scan_path)
+            with open(scan_path, "rb") as source_scan:
+                scan_sha256 = hashlib.file_digest(source_scan, "sha256").hexdigest()
             res = _run_remote(job_id, loaded, jaw) if get_settings().segmentation_backend == "remote" else None
             if res is None:
+                check_stop(job_id)
                 write_progress(job_id, "loading_model", 0.0)
                 model = get_model()
                 start = model.forward_passes  # the counter is per worker process; report passes of this job only
-                model.on_pass = lambda n: write_progress(
-                    job_id, "segmenting", min((n - start) / EXPECTED_PASSES, 0.99),
-                    f"model pass {n - start} of about {EXPECTED_PASSES}")
+
+                def on_pass(n):
+                    write_progress(job_id, "segmenting", min((n - start) / EXPECTED_PASSES, 0.99),
+                                   f"model pass {n - start} of about {EXPECTED_PASSES}")
+                    check_stop(job_id)  # Stop button: ends the run at the next model pass
+                model.on_pass = on_pass
                 try:
                     res = run_segmentation(loaded, jaw, model, Options())
                 finally:
                     model.on_pass = None
                 res.model_version, res.device = model.version, model.model.device
                 res.summary["segmentation_backend"] = "local"
+            check_stop(job_id)
             job.model_version = res.model_version
             db.commit()
             write_progress(job_id, "saving", 0.99)
-            for name, data in _labels_files(res).items():
+            artifacts = _labels_files(res)
+            for name, data in artifacts.items():
                 st.put(seg_key(job.job_id, name), data)
             # mesh with exactly the face order of labels.u8 (the viewer colours faces by index)
             import trimesh
             mesh_bytes = trimesh.Trimesh(loaded.V, loaded.F, process=False).export(file_type="stl")
             st.put(seg_key(job.job_id, "mesh.stl"), mesh_bytes, "model/stl")
             summary = segmentation_summary(res, res.device)
+            summary["source_integrity"] = {
+                "scan_id": str(scan.scan_id), "segmentation_run_id": str(job.job_id), "scan_sha256": scan_sha256,
+                "artifact_sha256": {name: hashlib.sha256(data).hexdigest() for name, data in artifacts.items()},
+            }
             st.put_json(seg_key(job.job_id, "summary.json"), summary)
             for t in res.teeth:
                 path = os.path.join(tmp, f"{t['fdi']}.stl")
@@ -224,7 +281,9 @@ def segment(job_id: str) -> None:
         for t in summary["teeth"]:
             db.add(ToothRegion(job_id=job.job_id, fdi=t["fdi"], face_count=t["face_count"],
                                confidence=float(t["confidence"])))
-        job_queue.set_status(db, job, "succeeded")
+        if not job_queue.set_status(db, job, "succeeded"):  # stopped while the results were being saved
+            db.rollback()
+            return
         db.flush()
         case: Case = job.case
         db.refresh(case)
@@ -240,12 +299,27 @@ def segment(job_id: str) -> None:
                                         f"Case #{case.case_number}: {jaw} scan segmented{target}.")
         db.commit()
     write_progress(job_id, "done", 1.0)
+    # Segment completion is durable even if automatic analysis cannot be dispatched.
+    try:
+        with session() as db:
+            finished = _job(db, job_id)
+            case = case_service.lock_case(db, finished.case_id)
+            followup = dimensions_service.after_segmentation(db, case, finished)
+            db.commit()
+            analysis_service.enqueue(followup)
+    except Exception:
+        log.exception("Could not schedule dimensions after segmentation %s", job_id)
 
 
 def run_job(fn, job_id: str):
     """Runs a pipeline step; any exception marks the job failed with a readable reason."""
     try:
         return fn(job_id)
+    except JobStopped as e:
+        if stop_requested(job_id):
+            log.info("job %s stopped by the user", job_id)
+        else:  # e.g. the remote server cancelled it on its own
+            fail(job_id, str(e))
     except UserFacingError as e:
         fail(job_id, str(e))
     except Exception as e:  # unexpected: keep the traceback in the log, a short reason in the job

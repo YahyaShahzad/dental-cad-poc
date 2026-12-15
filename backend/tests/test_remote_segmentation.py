@@ -116,3 +116,53 @@ def test_worker_uses_remote_then_falls_back(server, scan, monkeypatch):
     monkeypatch.setattr(s, "remote_seg_fallback", "fail")
     with pytest.raises(pw.UserFacingError, match="remote GPU is not available"):
         pw._run_remote("job", scan, "lower")
+
+
+def test_stop_cancels_the_remote_job(scan, monkeypatch):
+    """Stop button on the remote path: the client sends DELETE /jobs/<id>; the server drops the job."""
+    import time
+
+    from app.worker import remote_segmentation as rs
+    from app.worker.remote_segmentation import RemoteClient, RemoteStopped
+    monkeypatch.setattr(rs, "POLL_S", 0.2)
+
+    class Slow:
+        def __init__(self):
+            self.m = _fake()
+
+        def __getattr__(self, k):
+            return getattr(self.m, k)
+
+        def __setattr__(self, k, v):
+            if k == "m":
+                object.__setattr__(self, k, v)
+            else:
+                setattr(self.m, k, v)
+
+        def segment(self, V, F):
+            time.sleep(0.2)
+            return self.m.segment(V, F)
+
+    state = seg_server.State(Slow(), TOKEN)
+    threading.Thread(target=seg_server.worker_loop, args=(state,), daemon=True).start()
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), seg_server.make_handler(state))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        c = RemoteClient(f"http://127.0.0.1:{srv.server_address[1]}", TOKEN)
+        polls = []
+
+        def should_stop():
+            polls.append(1)
+            return len(polls) > 2  # stop once the server has started the job
+        with pytest.raises(RemoteStopped):
+            c.segment(scan.V, scan.F, "lower", should_stop=should_stop)
+        (job,) = state.jobs.values()
+        for _ in range(200):
+            if job["status"] != "running":
+                break
+            time.sleep(0.05)
+        assert job["status"] == "cancelled" and "result" not in job
+        r = c._req_once("GET", f"/jobs/{job['id']}", None, 10)
+        assert r.json()["status"] == "cancelled"
+    finally:
+        srv.shutdown()

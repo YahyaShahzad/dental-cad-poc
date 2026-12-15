@@ -1,0 +1,193 @@
+name: dental-cad-local-dev
+
+x-isolated: &isolated
+  pull_policy: never
+  networks: [local]
+  # Docker's embedded DNS resolves service names. Its upstream is loopback.
+  dns: [127.0.0.1]
+
+x-app-env: &app-env
+  PYTHONPATH: /srv/backend:/srv/ai_engine
+  PYTHONDONTWRITEBYTECODE: '1'
+  DATABASE_URL: postgresql+psycopg://dental_dev:${DENTAL_DEV_DB_PASSWORD:?Use --env-file .env.local-dev}@postgres:5432/dental_cad_dev
+  REDIS_URL: redis://redis:6379/0
+  S3_ENDPOINT: http://minio:9000
+  S3_PUBLIC_ENDPOINT: http://127.0.0.1:15173
+  S3_BUCKET: dental-cad-dev
+  MINIO_ROOT_USER: dental_dev
+  MINIO_ROOT_PASSWORD: ${DENTAL_DEV_MINIO_PASSWORD:?Use --env-file .env.local-dev}
+  JWT_SECRET: ${DENTAL_DEV_JWT_SECRET:?Use --env-file .env.local-dev}
+  MODEL_CHECKPOINT: /models/epoch=35-step=21104.ckpt
+  MODEL_SHA256: b3f4d155b2d018a230345bf72dda191eca99ff1a70f414ecb65ec5f7c5e576de
+  TORCH_DEVICE: cpu
+  SEGMENTATION_BACKEND: local
+  SEGMENTATION_MODE: fast
+  SEGMENTATION_TIMEOUT_S: '10800'
+  REMOTE_SEG_URL: ''
+  REMOTE_SEG_TOKEN: ''
+  REMOTE_SEG_FALLBACK: fail
+  REPORT_LLM_PROVIDER: ''
+  REPORT_LLM_API_KEY: ''
+  AWS_EC2_METADATA_DISABLED: 'true'
+  HTTP_PROXY: ''
+  HTTPS_PROXY: ''
+  ALL_PROXY: ''
+  http_proxy: ''
+  https_proxy: ''
+  all_proxy: ''
+
+x-backend-source: &backend-source
+  type: bind
+  source: ./backend
+  target: /srv/backend
+  read_only: true
+  bind:
+    create_host_path: false
+
+x-ai-source: &ai-source
+  type: bind
+  source: ./ai_engine
+  target: /srv/ai_engine
+  read_only: true
+  bind:
+    create_host_path: false
+
+x-worker: &worker
+  <<: *isolated
+  image: dental-cad-poc-worker:latest
+  environment: *app-env
+  volumes:
+    - *backend-source
+    - *ai-source
+    - type: bind
+      source: ./models/epoch=35-step=21104.ckpt
+      target: /models/epoch=35-step=21104.ckpt
+      read_only: true
+      bind:
+        create_host_path: false
+  depends_on:
+    postgres: {condition: service_healthy}
+    redis: {condition: service_healthy}
+    minio-init: {condition: service_completed_successfully}
+
+services:
+  postgres:
+    <<: *isolated
+    image: postgres:16
+    environment:
+      POSTGRES_USER: dental_dev
+      POSTGRES_PASSWORD: ${DENTAL_DEV_DB_PASSWORD:?Use --env-file .env.local-dev}
+      POSTGRES_DB: dental_cad_dev
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 3s
+      retries: 20
+
+  redis:
+    <<: *isolated
+    image: redis:7
+    command: [redis-server, --appendonly, 'yes']
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 3s
+      retries: 20
+
+  minio:
+    <<: *isolated
+    image: dental-cad-poc/minio:local
+    command: [server, /data]
+    environment:
+      MINIO_ROOT_USER: dental_dev
+      MINIO_ROOT_PASSWORD: ${DENTAL_DEV_MINIO_PASSWORD:?Use --env-file .env.local-dev}
+      MINIO_BROWSER: 'off'
+      MINIO_UPDATE: 'off'
+    volumes: [miniodata:/data]
+    healthcheck:
+      test: [CMD, mc, ready, local]
+      interval: 3s
+      retries: 20
+
+  minio-init:
+    <<: *isolated
+    image: dental-cad-poc/minio:local
+    environment:
+      MINIO_ROOT_USER: dental_dev
+      MINIO_ROOT_PASSWORD: ${DENTAL_DEV_MINIO_PASSWORD:?Use --env-file .env.local-dev}
+    depends_on:
+      minio: {condition: service_healthy}
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" >/dev/null
+        mc mb --ignore-existing local/dental-cad-dev >/dev/null
+        mc anonymous set none local/dental-cad-dev >/dev/null
+
+  api:
+    <<: *isolated
+    image: dental-cad-poc-api:latest
+    environment: *app-env
+    volumes: [*backend-source, *ai-source]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      minio-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, python, -c, 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/api/v1/health", timeout=2)']
+      interval: 3s
+      retries: 20
+
+  worker:
+    <<: *worker
+    command: [celery, -A, app.worker.celery_app, worker, -Q, cpu, -c, '1', --loglevel=INFO]
+
+  worker-cpu-seg:
+    <<: *worker
+    # The application routes segmentation to the queue named gpu, including CPU inference.
+    command: [celery, -A, app.worker.celery_app, worker, -Q, gpu, -c, '1', --loglevel=INFO]
+
+  frontend:
+    <<: *isolated
+    image: dental-cad-poc-frontend:latest
+    # Docker Desktop needs a publishable bridge for host ingress. Remove its
+    # default route before running the unprivileged proxy.
+    networks: [local, ingress]
+    ports: ['127.0.0.1:15173:8080']
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, SETUID, SETGID]
+    security_opt: [no-new-privileges:true]
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        ip route del default
+        if ip route show | grep -q '^default '; then
+          echo 'Local ingress still has a default route.' >&2
+          exit 1
+        fi
+        exec su -s /bin/sh nginx -c 'exec nginx -g "daemon off;"'
+    volumes:
+      - type: bind
+        source: ./docker/nginx-local-dev.conf
+        target: /etc/nginx/nginx.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      api: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:8080/']
+      interval: 3s
+      retries: 20
+
+networks:
+  local:
+    internal: true
+    enable_ipv6: false
+  ingress:
+    enable_ipv6: false
+
+volumes:
+  pgdata: {}
+  redisdata: {}
+  miniodata: {}

@@ -1,7 +1,10 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js'
 import type { Jaw, Vec3 } from '../types/api'
 import { classToFdi } from '../lib/fdi'
+import type { DimensionOverlaySpec } from '../workspace/dimensions'
+import { createDimensionOverlay, disposeDimensionOverlay, layoutDimensionLabels } from './DimensionOverlays'
 
 /**
  * Imperative Three.js engine behind <ViewerCanvas> (UI_SPECIFICATION §4). One mesh per scan, non-indexed so
@@ -36,7 +39,12 @@ export function rainbow(t: number, out = new THREE.Color()): THREE.Color {
   return out.setHSL((1 - t) * 0.667, 1, 0.5)
 }
 
-interface ScanObj { input: ScanInput; mesh: THREE.Mesh; colors: THREE.BufferAttribute }
+interface ScanObj {
+  input: ScanInput
+  mesh: THREE.Mesh
+  colors: THREE.BufferAttribute
+  isolatedFaces?: number[]
+}
 
 export interface PickResult { scanId: string; jaw: Jaw; face: number; label: number | null; fdi: number | null; point: Vec3 }
 
@@ -45,7 +53,11 @@ export class ViewerEngine {
   readonly scene = new THREE.Scene()
   readonly camera = new THREE.PerspectiveCamera(30, 1, 0.1, 5000)
   readonly controls: OrbitControls
+  private annotations = new CSS2DRenderer()
   private scans = new Map<string, ScanObj>()
+  private requestedVisible = { upper: true, lower: true }
+  private isolation: { scanId: string; fdi: number } | null = null
+  private dimensionOverlay: THREE.Group | null = null
   private root = new THREE.Group()
   private overlays = new THREE.Group()
   private frame = { center: new THREE.Vector3(), radius: 40, up: new THREE.Vector3(0, 0, 1), front: new THREE.Vector3(0, -1, 0) }
@@ -57,12 +69,14 @@ export class ViewerEngine {
   private scalar: ScalarField | null = null
   private interaction: Interaction = 'select'
   private measurePts: THREE.Vector3[] = []
+  private measureScanId: string | null = null
   private measureObj = new THREE.Group()
   private margin = { points: [] as THREE.Vector3[], tube: null as THREE.Mesh | null, handles: [] as THREE.Mesh[], dragging: -1, scanId: '' }
   private dirty = true
 
   onPick?: (p: PickResult) => void
-  onMeasure?: (mm: number | null, points: number) => void
+  onMeasure?: (distance: number | null, points: number, scanId: string | null) => void
+  onMeasureRejected?: () => void
   onMarginChange?: (points: Vec3[]) => void
 
   constructor(private host: HTMLElement) {
@@ -71,6 +85,8 @@ export class ViewerEngine {
     this.renderer.setClearColor('#f1f5f9')
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     host.appendChild(this.renderer.domElement)
+    this.annotations.domElement.className = 'dimension-annotations'
+    host.appendChild(this.annotations.domElement)
     this.controls = new OrbitControls(this.camera, this.renderer.domElement)
     this.controls.enableDamping = true
     this.controls.addEventListener('change', () => (this.dirty = true))
@@ -86,7 +102,15 @@ export class ViewerEngine {
     el.addEventListener('pointerdown', this.onDown)
     el.addEventListener('pointermove', this.onMove)
     el.addEventListener('pointerup', this.onUp)
-    const loop = () => { this.raf = requestAnimationFrame(loop); if (this.controls.update() || this.dirty) { this.renderer.render(this.scene, this.camera); this.dirty = false } }
+    const loop = () => {
+      this.raf = requestAnimationFrame(loop)
+      if (this.controls.update() || this.dirty) {
+        this.renderer.render(this.scene, this.camera)
+        this.annotations.render(this.scene, this.camera)
+        layoutDimensionLabels(this.annotations.domElement)
+        this.dirty = false
+      }
+    }
     loop()
   }
 
@@ -94,14 +118,20 @@ export class ViewerEngine {
     cancelAnimationFrame(this.raf)
     this.ro.disconnect()
     this.controls.dispose()
+    this.setDimensionOverlay(null)
+    this.setIsolation(null)
+    this.onMeasure = undefined
+    this.clearMeasure()
     this.scans.forEach(s => (s.mesh.material as THREE.Material).dispose())
     this.renderer.dispose()
     this.renderer.domElement.remove()
+    this.annotations.domElement.remove()
   }
 
   private resize() {
     const w = this.host.clientWidth || 1, h = this.host.clientHeight || 1
     this.renderer.setSize(w, h, false)
+    this.annotations.setSize(w, h)
     this.renderer.domElement.style.width = '100%'; this.renderer.domElement.style.height = '100%'
     this.camera.aspect = w / h
     this.camera.updateProjectionMatrix()
@@ -110,6 +140,9 @@ export class ViewerEngine {
 
   /** Replaces the displayed scans. Frame (centre, front, up) comes from the arch shape (or `orientation`). */
   setScans(list: ScanInput[], orientation?: { front: Vec3; up: Vec3 }) {
+    this.setDimensionOverlay(null)
+    this.setIsolation(null)
+    this.clearMeasure()
     this.scans.forEach(s => { this.root.remove(s.mesh); (s.mesh.material as THREE.Material).dispose() })
     this.scans.clear()
     const box = new THREE.Box3()
@@ -130,19 +163,59 @@ export class ViewerEngine {
     if (orientation) { this.frame.front.set(...orientation.front); this.frame.up.set(...orientation.up) }
     else this.frame.front.copy(guessFront(list))
     this.recolor()
+    this.updateVisibility()
     this.view('front')
   }
 
   setLabels(scanId: string, labels: Uint8Array | null, excluded?: Uint8Array | null) {
     const s = this.scans.get(scanId); if (!s) return
+    if (s.input.labels === labels && excluded === undefined) return
     s.input.labels = labels; s.input.excluded = excluded ?? s.input.excluded
+    if (this.isolation?.scanId === scanId) this.applyIsolation()
     this.recolor()
   }
 
   setColorMode(m: ColorMode) { this.colorMode = m; this.recolor() }
   setTarget(fdi: number | null) { this.targetFdi = fdi; this.recolor() }
   setScalarField(f: ScalarField | null) { this.scalar = f; this.recolor() }
-  setVisible(jaw: Jaw, v: boolean) { this.scans.forEach(s => s.input.jaw === jaw && (s.mesh.visible = v)); this.dirty = true }
+  setVisible(jaw: Jaw, v: boolean) { this.requestedVisible[jaw] = v; this.updateVisibility() }
+
+  setIsolation(selection: { scanId: string; fdi: number } | null) {
+    if (selection?.scanId === this.isolation?.scanId && selection?.fdi === this.isolation?.fdi) return
+    this.isolation = selection
+    this.applyIsolation()
+  }
+
+  private applyIsolation() {
+    for (const s of this.scans.values()) {
+      if (s.isolatedFaces) {
+        s.mesh.geometry.dispose()
+        s.mesh.geometry = s.input.geometry
+        s.isolatedFaces = undefined
+      }
+    }
+    const selection = this.isolation
+    const scan = selection && this.scans.get(selection.scanId)
+    if (selection && scan?.input.labels) {
+      const faces: number[] = []
+      const cls = classOf(selection.fdi, scan.input.jaw)
+      scan.input.labels.forEach((label, i) => { if (label === cls) faces.push(i) })
+      if (faces.length) {
+        const isolated = new THREE.BufferGeometry()
+        for (const [name, attribute] of Object.entries(scan.input.geometry.attributes)) isolated.setAttribute(name, attribute)
+        isolated.setIndex(faces.flatMap(i => [3 * i, 3 * i + 1, 3 * i + 2]))
+        scan.mesh.geometry = isolated
+        scan.isolatedFaces = faces
+      }
+    }
+    this.updateVisibility()
+  }
+
+  private updateVisibility() {
+    const active = this.isolation && this.scans.get(this.isolation.scanId)?.isolatedFaces
+    for (const s of this.scans.values()) s.mesh.visible = this.requestedVisible[s.input.jaw] && (!active || !!s.isolatedFaces)
+    this.dirty = true
+  }
 
   private recolor() {
     const tmp = new THREE.Color()
@@ -234,12 +307,30 @@ export class ViewerEngine {
 
   clearMeasure() {
     this.measurePts = []
+    this.measureScanId = null
+    this.measureObj.traverse(o => {
+      if (o instanceof THREE.Mesh || o instanceof THREE.Line) {
+        o.geometry.dispose()
+        if (o.material instanceof THREE.Material) o.material.dispose()
+      }
+    })
     this.measureObj.clear()
-    this.onMeasure?.(null, 0)
+    this.onMeasure?.(null, 0, null)
     this.dirty = true
   }
 
   // ---------- overlays ----------
+  setDimensionOverlay(scanId: string | null, spec?: DimensionOverlaySpec) {
+    if (this.dimensionOverlay) disposeDimensionOverlay(this.dimensionOverlay)
+    this.dimensionOverlay = null
+    const scan = scanId && this.scans.get(scanId)
+    if (scan && spec && (spec.lines.length || spec.axes.length)) {
+      // Endpoint and axis coordinates are native to this precise scan.
+      this.dimensionOverlay = createDimensionOverlay(spec, this.frame.radius)
+      scan.mesh.add(this.dimensionOverlay)
+    }
+    this.dirty = true
+  }
   setGumLine(points: Vec3[] | null) {
     this.removeOverlay('gum')
     if (!points || points.length < 2) return
@@ -359,6 +450,11 @@ export class ViewerEngine {
     const s = this.scans.get(hit.object.userData.scanId as string)!
     if (this.interaction === 'measure') {
       if (this.measurePts.length >= 2) this.clearMeasure()
+      if (this.measureScanId !== null && this.measureScanId !== s.input.id) {
+        this.onMeasureRejected?.()
+        return
+      }
+      this.measureScanId = s.input.id
       this.measurePts.push(hit.point.clone())
       const m = new THREE.Mesh(new THREE.SphereGeometry(Math.max(0.25, this.frame.radius / 150), 12, 10), new THREE.MeshBasicMaterial({ color: '#0a8792', depthTest: false }))
       m.position.copy(hit.point); m.renderOrder = 5; this.measureObj.add(m)
@@ -366,14 +462,16 @@ export class ViewerEngine {
         const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(this.measurePts), new THREE.LineBasicMaterial({ color: '#0a8792', depthTest: false }))
         l.renderOrder = 5; this.measureObj.add(l)
       }
-      this.onMeasure?.(this.measurePts.length === 2 ? this.measurePts[0].distanceTo(this.measurePts[1]) : null, this.measurePts.length)
+      const native = this.measurePts.map(point => s.mesh.worldToLocal(point.clone()))
+      this.onMeasure?.(native.length === 2 ? native[0].distanceTo(native[1]) : null, native.length, s.input.id)
       this.dirty = true
       return
     }
     if (this.interaction === 'select') {
-      const label = s.input.labels ? s.input.labels[hit.faceIndex] : null
+      const face = s.isolatedFaces?.[hit.faceIndex] ?? hit.faceIndex
+      const label = s.input.labels ? s.input.labels[face] : null
       this.onPick?.({
-        scanId: s.input.id, jaw: s.input.jaw, face: hit.faceIndex, label,
+        scanId: s.input.id, jaw: s.input.jaw, face, label,
         fdi: label && label > 0 ? classToFdi(label, s.input.jaw) : null, point: [hit.point.x, hit.point.y, hit.point.z],
       })
     }

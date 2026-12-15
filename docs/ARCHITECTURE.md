@@ -129,6 +129,9 @@ Export (POST /exports) → task export → zip bundle → export_file row → us
 | `AnalysisController` routes (`/cases/{id}/analysis`, `/jobs/{id}/result`) | Starting and reading analysis jobs; could instead live in JobController | `api/routers/analysis.py` |
 | `ReviewController` (dentist link) | Prototype S11; stub only | `api/routers/review.py` |
 | Redis | Celery broker/result backend (selected stack) | Compose |
+| `BoundaryRefiner` (inside `LabelPostprocessor`) | Geometry-aware refinement of tooth boundaries on the original mesh (graph cut); approved 2026-12-15, on by default, raw and unrefined labels kept (SEGMENTATION_TRANSFER.md §4) | `ai_engine/dental_ai/refine.py` |
+| `PredictionTransfer` implemented | Closest-triangle transfer with probabilities, source triangle, distance and margin; nearest-centroid kept as baseline (SEGMENTATION_TRANSFER.md §3) | `ai_engine/dental_ai/transfer.py` |
+| `MeasurementQuality` | Measurement-specific quality (segmentation, mesh, anatomy, units, stability) for the dimensions engine; approved 2026-12-15, to be built in Phase 5 of the improvement plan (PHASE1_AUDIT.md §4) | `ai_engine/dental_ai/analysis/` |
 
 Not added: microservices, message buses, websockets, a separate model server. ➕ An LLM is called by the report task only, through `ReportWriter` (ANALYSIS_METHODS §6; provider open), with the deterministic template as fallback.
 
@@ -148,3 +151,8 @@ Coordinate convention: every 3D value exchanged is in the **original scan's coor
 ## 10. Security and privacy (POC level)
 
 Scans are health data even in a research setting [A]: keep MinIO private (no public bucket), presigned URLs expire, labs are isolated by `lab_id`, audit trail is append-only (no update/delete endpoints; DB role for the API has no DELETE on `audit_entry`). Use only de-identified or public (Teeth3DS) scans in the POC.
+
+
+## As built (2026-12-15)
+
+Where this document differs from the code, `docs/AS_BUILT.md` describes what was built: local Compose stack with CPU segmentation worker, optional isolated Ollama, loopback ingress proxy (§1), report guardrails (§5). Diagram sources: `docs/diagrams/`.

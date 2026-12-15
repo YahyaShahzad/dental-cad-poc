@@ -1,6 +1,7 @@
 """Settings from environment (.env). See .env.example."""
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -35,6 +36,16 @@ class Settings(BaseSettings):
     broker_visibility_timeout_s: int = 6 * 3600
     report_llm_provider: str = ""
     report_llm_api_key: str = ""
+    report_ollama_url: str = "http://127.0.0.1:11434"
+    report_ollama_model: str = ""
+    # Per local model call (one report section), and for all sections together. A section that cannot be
+    # written within its limits uses template text; the job stays well inside the analysis chain limit.
+    report_ollama_timeout_s: float = Field(180.0, gt=0, le=240)
+    report_llm_budget_s: float = Field(1200.0, gt=0, le=1500)
+    report_ollama_num_ctx: int = Field(4096, ge=1024, le=8192)
+    report_ollama_num_predict: int = Field(768, ge=128, le=2048)
+    report_ollama_num_thread: int = Field(6, ge=0, le=16)  # 0 = runtime default; 6 of 8 cores keeps the UI responsive
+    report_ollama_keep_alive: str = Field("2m", pattern=r"^\d{1,3}[sm]$")  # unload soon after the report
 
 
 @lru_cache

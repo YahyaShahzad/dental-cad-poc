@@ -94,10 +94,33 @@ Check the state any time: `docker compose exec worker-cpu-seg python -m app.scri
 Set `SEGMENTATION_BACKEND=local` in `.env` (or delete the line), then
 `docker compose --profile cpu-seg up -d --no-build worker-cpu-seg`. Everything runs on the PC CPU as before.
 
+## Backup GPU: Google Colab (added 2026-12-15)
+
+Use when Kaggle has no GPU (long queue). Same server, checks, self-test and tunnel; only the notebook differs.
+The PC holds one GPU address at a time: switch by running `set-url` with the address of whichever notebook is up.
+No automatic Kaggle/Colab switching; if the GPU drops, jobs fall back to the PC CPU (with `REMOTE_SEG_FALLBACK=local`).
+Colab is another external service (Google): only de-identified scans, and only with approval.
+
+One-time setup:
+1. Google Drive: create the folder **My Drive/dental-cad-gpu** and upload `kaggle/dental_gpu_code.zip` and
+   `models/epoch=35-step=21104.ckpt`.
+2. colab.research.google.com > File > Upload notebook > `kaggle/dental_cad_colab_segmentation.ipynb`.
+3. Secrets (key icon, left bar): add `REMOTE_SEG_TOKEN` (same token as the PC) and turn on **Notebook access**.
+
+Each time:
+1. Runtime > Change runtime type > **T4 GPU**, then Runtime > **Run all**; allow Drive access.
+2. Cell 6 prints the tunnel address and the command. In the local dev stack (with `docker-compose.local-gpu.yml` applied) run:
+   `docker compose -p dental-cad-local-dev exec worker-cpu-seg python -m app.scripts.remote_seg set-url <address>`
+3. When done: Runtime > Disconnect and delete runtime.
+
+Colab limits (free tier, not published exactly): GPU not guaranteed; idle disconnect after about 90 min; sessions
+up to about 12 h; daily usage caps. Regenerate the notebook after editing the Kaggle cells:
+`py -3 kaggle/make_colab_notebook.py`.
+
 ## Files
 
 - `kaggle/seg_server.py`: the GPU server (standard library HTTP; ai_engine does the work).
-- `kaggle/make_notebook.py` writes `kaggle/dental_cad_gpu_segmentation.ipynb`.
+- `kaggle/make_notebook.py` writes `kaggle/dental_cad_gpu_segmentation.ipynb`; `kaggle/make_colab_notebook.py` writes the Colab version `kaggle/dental_cad_colab_segmentation.ipynb` from the same cells.
 - `kaggle/build_bundle.py` writes `kaggle/dental_gpu_code.zip` (ai_engine, seg_server.py, self-test scan + CPU labels).
 - `backend/app/worker/remote_segmentation.py`: PC-side client and checks; `backend/app/scripts/remote_seg.py`: set-url / status / clear.
 - Settings: `SEGMENTATION_BACKEND`, `REMOTE_SEG_URL`, `REMOTE_SEG_TOKEN`, `REMOTE_SEG_FALLBACK` (`backend/app/config.py`, `.env.example`).

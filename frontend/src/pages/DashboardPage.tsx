@@ -52,6 +52,12 @@ export function DashboardPage() {
                 <td>{relTime(c.updated_at)}</td>
                 <td className="action-cell">
                   {c.action === 'open' && <Button size="md" onClick={() => nav(`/cases/${c.case_id}/workspace`)}>Open</Button>}
+                  {c.can_stop && (
+                    <Button onClick={async () => {
+                      if (!window.confirm(`Stop case #${c.case_number}? Running segmentation or analysis is stopped; you can retry it later.`)) return
+                      await act(() => api.stopCase(c.case_id), `Case #${c.case_number} stopped.`); cases.reload()
+                    }}>Stop</Button>
+                  )}
                   {c.action === 'retry' && c.retry_job_id && (
                     <Button onClick={async () => { await act(() => api.retryJob(c.retry_job_id!), `Case #${c.case_number} queued again.`); cases.reload() }}>Retry</Button>
                   )}

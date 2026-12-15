@@ -141,3 +141,50 @@ def test_margin_fallback_starts_from_gum_line(monkeypatch):
     monkeypatch.setattr(margin_mod, "FALLBACK", "none")
     r, _ = margin_mod.detect(arch, 36, ids, axis=[0, 0, 1])
     assert r["status"] == "unavailable"
+
+
+def _unretracted_prep():
+    """Prep wall (r=3.5) that runs smoothly into a tooth-gum groove (floor r=4.2, z=-0.3) and up a gum crest
+    (r=5.4, z=0.9): the shape of a scan taken without gum retraction (no finish-line edge visible)."""
+    prof = [(0, 6), (3.3, 6)]
+    prof += [(3.5, 5.8), (3.5, 0.8)]
+    # quarter circle from the wall into the floor, then up to the crest and down the gum slope
+    a = np.linspace(np.pi, 1.5 * np.pi, 20)
+    prof += [(4.2 + 0.7 * np.cos(x), 0.4 + 0.7 * np.sin(x)) for x in a]          # ends at (4.2, -0.3)
+    a = np.linspace(1.5 * np.pi, 2 * np.pi, 20)[1:]
+    prof += [(4.2 + 0.5 * np.cos(x), 0.2 + 0.5 * np.sin(x)) for x in a]          # rises to (4.7, 0.2)
+    a = np.linspace(np.pi, 0, 30)[1:]
+    prof += [(5.4 + 0.7 * np.cos(x), 0.2 + 0.7 * np.sin(x)) for x in a]          # rounded gum crest (a convex ridge)
+    prof += [(6.1, -3)]
+    return revolve(densify(prof[::-1], 0.08), sections=360)
+
+
+def test_margin_on_groove_floor_when_no_edge_is_visible():
+    m = _unretracted_prep()
+    c = fdi_to_class(36, "lower")
+    cr = np.hypot(m.triangles_center[:, 0], m.triangles_center[:, 1])
+    lab = np.where(cr < 4.0, c, 0)              # the model's boundary sits on the wall, above the floor
+    arch = arch_from(m, lab)
+    gl = gumline.extract(arch, 36)
+    ids = np.concatenate([l["vertex_ids"] for l in gl["values"]["loops"]])
+    r, rg = margin_mod.detect(arch, 36, ids, axis=[0, 0, 1])
+    assert r["values"]["source"] == "groove_floor", r["reason"]
+    assert r["status"] in ("estimated", "low_confidence") and "groove" in r["reason"]
+    S = np.array(r["values"]["samples"])
+    radial = np.hypot(S[:, 0], S[:, 1])
+    assert np.abs(radial - 4.2).max() <= 0.2 and np.abs(S[:, 2] + 0.3).max() <= 0.1, (radial.min(), S[:, 2].min())
+    assert r["values"]["coverage"] >= 0.85 and r["status"] == "estimated"
+    # editing keeps working on the groove result
+    e = margin_mod.refit(np.array(r["values"]["control_points"]), rg.region, [0, 0, 1], rg.all_candidates)
+    assert e["status"] == "estimated"
+
+
+def test_groove_can_be_switched_off(monkeypatch):
+    m = _unretracted_prep()
+    c = fdi_to_class(36, "lower")
+    lab = np.where(np.hypot(m.triangles_center[:, 0], m.triangles_center[:, 1]) < 4.0, c, 0)
+    arch = arch_from(m, lab)
+    ids = np.concatenate([l["vertex_ids"] for l in gumline.extract(arch, 36)["values"]["loops"]])
+    monkeypatch.setattr(margin_mod, "GROOVE", False)
+    r, _ = margin_mod.detect(arch, 36, ids, axis=[0, 0, 1])
+    assert r["values"]["source"] != "groove_floor" and r["status"] == "low_confidence"

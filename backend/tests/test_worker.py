@@ -141,12 +141,12 @@ def test_analysis_chain_report_margin_edit_and_export(client, monkeypatch):
     SENT.clear()
     r = client.post(f"/api/v1/cases/{case['case_id']}/target", json={"target_fdi": target})
     assert r.status_code == 200 and [j["type"] for j in r.json()["jobs"]] == list(
-        ("gumline", "margin", "contacts", "insertion", "undercut", "report"))
+        ("gumline", "margin", "contacts", "insertion", "undercut", "dimensions", "report"))
     (task, ids), = SENT
     assert task == "analysis.run_chain"
     analysis_worker.run_chain(ids)
     a = client.get(f"/api/v1/cases/{case['case_id']}/analysis").json()
-    for m in ("gumline", "contacts", "insertion", "undercut", "report"):
+    for m in ("gumline", "contacts", "insertion", "undercut", "dimensions", "report"):
         assert a[m]["job"]["status"] == "succeeded", (m, a[m]["job"])
         assert a[m]["result"]["status"] in ("measured", "estimated", "low_confidence", "unavailable")
     assert a["margin"]["job"]["status"] in ("succeeded", "failed")
@@ -222,3 +222,31 @@ def test_viewer_contract_fields(client):
     assert {"case_number", "target_fdi", "created_at", "model_version", "writer", "sections", "facts",
             "disclaimer"} <= set(rep) and rep["sections"][0]["source"] == "template"
     assert client.get("/api/v1/review/demo").status_code == 200
+
+
+def test_stop_during_local_segmentation(client, monkeypatch):
+    """Stop button while the model runs: the worker stops at the next pass, saves nothing, keeps 'cancelled'."""
+    from app.worker import pipeline_worker as pw
+
+    class StoppedAfterFirstPass(FakeSeg):
+        def segment(self, V, F):
+            if self.forward_passes == 1:
+                client.post(f"/api/v1/cases/{case_id}/stop")
+            return super().segment(V, F)
+
+    monkeypatch.setattr(pw, "get_model", lambda: StoppedAfterFirstPass())
+    login(client)
+    with open(SAMPLE, "rb") as f:
+        r = client.post("/api/v1/cases", files=[("files", ("1_lower.stl", f.read(), "model/stl"))],
+                        data={"jaws": ["lower"], "target_fdi": "36", "restoration": "single_crown",
+                              "material": "zirconia", "shade": "A2"})
+    case_id = r.json()["case_id"]
+    job_id = r.json()["jobs"]["segmentation"]["job_id"]
+    assert pw.run_job(pw.inspect_scan, job_id) is True
+    pw.run_job(pw.segment, job_id)
+    c = client.get(f"/api/v1/cases/{case_id}").json()
+    assert c["jobs"]["segmentation"]["status"] == "cancelled"
+    assert c["jobs"]["segmentation"]["error"] == "Stopped by the user"
+    assert c["status"] == "failed" and c["action"] == "retry" and not c["teeth"]
+    from app.gateways.storage import get_storage, seg_key
+    assert get_storage().get_json_or_none(seg_key(job_id, "summary.json")) is None

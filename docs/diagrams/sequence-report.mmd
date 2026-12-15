@@ -1,0 +1,36 @@
+%% As built 2026-12-15: report generation with per-section validation and template fallback
+sequenceDiagram
+  actor Tech as Lab technician
+  participant FE as Frontend ReportPage
+  participant API as api AnalysisController
+  participant W as worker (cpu queue)
+  participant G as report.generate
+  participant N as NarrativeWriter
+  participant O as ollama (local)
+  participant S as MinIO
+  Tech->>FE: Generate report
+  FE->>API: POST /cases/{id}/analysis {modules:[report]}
+  API->>W: enqueue analysis.run_chain (job ids)
+  FE->>API: poll GET /cases/{id}/analysis (pending)
+  W->>G: build_and_store(case, job)
+  G->>S: read saved segmentation and module results
+  G->>G: facts.build (values, units, statuses, reasons)
+  loop each of 10 sections (budget 1200 s)
+    alt no required facts or budget/runtime stop
+      G->>G: template text for section
+    else
+      G->>N: draft_section(facts, section, feedback)
+      N->>O: /api/chat (markers only, no values), timeout <= 180 s
+      O-->>N: {"paragraphs": [...]}
+      N->>N: render_section: semantic checks, insert trusted values
+      alt valid
+        N-->>G: paragraphs (source llm)
+      else invalid (retry once with feedback) or timeout
+        G->>G: template text for section
+      end
+    end
+  end
+  G->>S: put report.html, report.json (generation mode, metrics, sources)
+  FE->>API: GET analysis -> signed json_url
+  FE->>S: fetch report.json
+  FE-->>Tech: sections labelled "local AI · fact-checked" or "template text"

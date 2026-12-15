@@ -16,7 +16,7 @@ from . import audit_service, job_queue, quota_service
 FORMATS = ("stl", "ply", "obj")
 FIRST_CASE_NUMBER = 1001
 TOOTH_CONFIDENCE_MIN = 0.80  # ANALYSIS_METHODS.md §1 [A], to tune on validation scans
-ANALYSIS_TYPES = ("gumline", "margin", "contacts", "insertion", "undercut", "report")
+ANALYSIS_TYPES = ("gumline", "margin", "contacts", "insertion", "undercut", "dimensions", "report")
 
 
 class CaseError(Exception):
@@ -138,6 +138,10 @@ def create(db: Session, user: User, files: list[IncomingFile], target_fdi: int, 
 
 # ---------- target confirmation ----------
 
+def lock_case(db: Session, case_id) -> Case:
+    return db.get(Case, case_id, with_for_update=True, populate_existing=True)
+
+
 def set_target(db: Session, user: User, case: Case, target_fdi: int) -> bool:
     if not valid_fdi(target_fdi):
         raise CaseError("Choose a valid FDI tooth number.", "target_fdi")
@@ -183,9 +187,13 @@ def derive_status(case: Case, jobs: list[Job]) -> tuple[str, str | None]:
     for j in seg:
         if j.status == "failed":
             return "failed", j.error or "segmentation failed"
+        if j.status == "cancelled":  # stopped by the user: shown as failed with the Retry action
+            return "failed", j.error or "segmentation stopped"
     margin = latest.get(("margin", None))
     if margin and margin.status == "failed":
         return "failed", margin.error or "margin not found"
+    if margin and margin.status == "cancelled":
+        return "failed", margin.error or "margin detection stopped"
     active = [j for j in latest.values() if j.status in ("queued", "running")]
     if seg and all(j.status == "succeeded" for j in seg):
         return ("processing", None) if any(j.status == "running" for j in active) else ("ready_for_review", None)
@@ -208,6 +216,8 @@ def job_summary(j: Job) -> dict:
            "scan_id": _scan_of(j), "progress": None}
     if j.status in ("queued", "running") and j.type == "segmentation":
         out["progress"] = get_storage().get_json_or_none(f"jobs/{j.job_id}/progress.json")
+    if j.type == "dimensions":
+        out["scan_id"] = job_queue.params(j).get("dimension_inputs", {}).get("scan_id")
     return out
 
 
@@ -219,16 +229,21 @@ def updated_at(case: Case):
 def summary(case: Case) -> dict:
     status, reason = derive_status(case, list(case.jobs))
     latest = latest_by_key(list(case.jobs))
-    failed = [j for j in latest.values() if j.status == "failed"]
+    failed = [j for j in latest.values() if j.status == "failed" or (
+        j.status == "cancelled" and j.type in ("segmentation", "margin"))]
+    failed.sort(key=lambda j: j.type != "segmentation")  # retry segmentation first: analysis needs it
     action = "open" if status in ("ready_for_review", "dentist_approval", "exported") else (
         "retry" if status == "failed" else None)
     return {"case_id": str(case.case_id), "case_number": case.case_number, "target_fdi": case.target_fdi,
             "material": case.material, "restoration": case.restoration, "shade": case.shade, "status": status,
             "status_reason": reason, "created_at": case.created_at, "updated_at": updated_at(case),
-            "action": action, "retry_job_id": str(failed[0].job_id) if action == "retry" and failed else None}
+            "action": action, "retry_job_id": str(failed[0].job_id) if action == "retry" and failed else None,
+            "can_stop": any(j.status in job_queue.ACTIVE for j in case.jobs)}
 
 
 def detail(db: Session, case: Case) -> dict:
+    from . import dimensions_service
+
     storage = get_storage()
     out = summary(case)
     latest = latest_by_key(list(case.jobs))
@@ -239,13 +254,14 @@ def detail(db: Session, case: Case) -> dict:
                       "original_name": s.original_name, "metadata": meta,
                       "download_url": storage.signed_url(s.file_key)})
     jobs = {}
+    dimension_job = dimensions_service.current(case, list(case.jobs))
     for (t, scan_id), j in latest.items():
         if t == "segmentation":
             jobs.setdefault("segmentation_by_scan", {})[scan_id] = job_summary(j)
             prev = jobs.get("segmentation")
             if prev is None or str(j.job_id) > prev["job_id"]:
                 jobs["segmentation"] = job_summary(j)
-        else:
+        elif t != dimensions_service.MODULE or j == dimension_job:
             jobs[t] = job_summary(j)
     teeth = []
     for (t, scan_id), j in latest.items():

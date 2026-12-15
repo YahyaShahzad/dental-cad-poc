@@ -31,7 +31,7 @@ React + TypeScript + Vite + Three.js · FastAPI · Celery + Redis · PostgreSQL 
 
 ## Analysis and report rules
 
-Every value has a status: `measured`, `estimated`, `low_confidence`, `unavailable` (+ reason). No invented numbers; no clinical-validity claims; report carries the research disclaimer. The LLM only sees the facts sheet; every number it writes must cite a fact and pass the guardrail check.
+Every value has a status: `measured`, `estimated`, `low_confidence`, `unavailable` (+ reason). No invented numbers; no clinical-validity claims; report carries the research disclaimer. The LLM only sees the facts sheet; every number it writes must cite a fact and pass the guardrail check. The local report model (Ollama `qwen2.5:3b`, Qwen Research License, research use only) writes prose with `{F..}` markers only; values are inserted by the renderer and each section is semantically validated with a per-section template fallback (`docs/LOCAL_AI_REPORT.md`).
 
 ## Code layout
 

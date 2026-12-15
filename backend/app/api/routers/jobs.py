@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from ...db.session import get_db
 from ...domain.models import Notification, User
 from ...gateways.storage import get_storage, job_result_key
-from ...services import case_service, job_queue, notification_service
+from ...services import case_service, dimensions_service, job_queue, notification_service
 from ..deps import current_user, lab_user, load_job
 
 router = APIRouter(tags=["jobs"])
@@ -26,6 +26,11 @@ def retry_job(job_id: str, db: Session = Depends(get_db), user: User = Depends(l
     job = load_job(job_id, db, user)
     if job.status not in ("failed", "cancelled"):
         raise HTTPException(409, "Only failed or cancelled jobs can be retried.")
+    if job.type in ("segmentation", dimensions_service.MODULE):
+        case = case_service.lock_case(db, job.case_id)
+        if job.type == dimensions_service.MODULE and dimensions_service.current(
+                case, job_queue.latest(db, case.case_id)) != job:
+            raise HTTPException(409, "Request analysis again for the current tooth and segmentation.")
     new = job_queue.retry(db, job)
     case_service.refresh_status(db, job.case)
     db.commit()
@@ -36,7 +41,8 @@ def retry_job(job_id: str, db: Session = Depends(get_db), user: User = Depends(l
 @router.get("/jobs/{job_id}/result")
 def job_result(job_id: str, db: Session = Depends(get_db), user: User = Depends(lab_user)):
     job = load_job(job_id, db, user)
-    res = get_storage().get_json_or_none(job_result_key(job.job_id))
+    res = (dimensions_service.result_for(job) if job.type == dimensions_service.MODULE
+           else get_storage().get_json_or_none(job_result_key(job.job_id)))
     if res is None:
         raise HTTPException(404, "This job has no result yet.")
     return sign_files(res)
