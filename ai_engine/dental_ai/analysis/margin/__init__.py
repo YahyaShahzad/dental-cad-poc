@@ -137,3 +137,11 @@ def refit(control_points, region, axis, reference, inputs: dict | None = None) -
                   note="Deviation is measured from the automatically detected candidates to the edited curve.")
     return result("estimated", values, "; ".join(issues) or "edited by the user", inputs=inputs,
                   parameters=parameters())
+
+
+class MarginDetector:
+    """MarginDetector «control» of the class diagram: detect (ridge detection + spline, gum-line / groove
+    fallbacks) and refit after a user edit. Internally RidgeDetector (ridge.py) + MarginSplineFitter (spline.py)."""
+    detect = staticmethod(detect)
+    refit = staticmethod(refit)
+    parameters = staticmethod(parameters)

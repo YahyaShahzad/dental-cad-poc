@@ -61,7 +61,7 @@ def _case(client, directory, *, staged=True):
 
 
 def _execute():
-    from app.worker.analysis_worker import run_chain
+    from app.pipeline.analysis_worker import run_chain
 
     (task, ids), = SENT
     SENT.clear()
@@ -137,7 +137,7 @@ def test_target_options_and_segmentation_rerun_invalidate_latest(client):
         "status": "declared", "millimetres_per_native_unit": 2, "source": "fixture scale test"
     }})
     assert new != old and _latest(client, path)["result"] is None
-    from app.worker.analysis_worker import run_chain
+    from app.pipeline.analysis_worker import run_chain
     run_chain(stale_chain)
     assert client.get(f"/api/v1/jobs/{stale_id}").json()["status"] == "cancelled"
     assert client.get(f"/api/v1/jobs/{stale_id}/result").status_code == 404

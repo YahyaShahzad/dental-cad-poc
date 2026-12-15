@@ -62,5 +62,31 @@ JAWS = ("upper", "lower")
 JOB_TYPES = ("segmentation", "tooth_extraction", "gumline", "margin", "contacts", "insertion", "undercut",
              "report", "export", "evaluation", "crown", "constraint_check", "mesh_repair", "dimensions")
 JOB_STATUS = ("queued", "running", "succeeded", "failed", "cancelled")
-DESIGN_STATUS = ("draft", "ready_for_review", "approved", "exported")
-ACTIVE_STATUS = ("active", "inactive")
+DESIGN_STATUS = ("designed", "approved")  # Design state machine (Milestone 2, migration 0004)
+ACTIVE_STATUS = ("active", "inactive")  # subscription
+LAB_STATUS = ("pending", "active", "suspended")  # Lab state machine (0004)
+USER_STATUS = ("invited", "pending", "active", "removed")  # User state machine (0004)
+INVITATION_STATUS = ("pending", "accepted", "cancelled", "expired")  # Invitation state machine (0004)
+
+# Job state machine of the Milestone 2 diagrams (QUEUED, PROCESSING, AWAITING_TOOTH_CONFIRMATION, DESIGNED,
+# EXPORTED, FAILED). The diagram has one job per case run; the POC stores one `job` row per module with JOB_STATUS,
+# so this state is derived for the whole pipeline of a case (case_service.job_state), not stored.
+JOB_STATE = ("QUEUED", "PROCESSING", "AWAITING_TOOTH_CONFIRMATION", "DESIGNED", "EXPORTED", "FAILED")
+
+
+class InvalidTransition(ValueError):
+    """A status change that the entity's state machine does not allow."""
+
+
+class StatusMachine:
+    """Mixin: entities own their status rules (coding architecture diagram). TRANSITIONS maps a status to the
+    statuses it may move to; `move_to` refuses anything else."""
+    TRANSITIONS: dict[str, tuple[str, ...]] = {}
+
+    def can_move_to(self, status: str) -> bool:
+        return status in self.TRANSITIONS.get(self.status, ())
+
+    def move_to(self, status: str) -> None:
+        if not self.can_move_to(status):
+            raise InvalidTransition(f"{type(self).__name__} cannot go from {self.status} to {status}")
+        self.status = status

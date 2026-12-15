@@ -202,6 +202,27 @@ def derive_status(case: Case, jobs: list[Job]) -> tuple[str, str | None]:
     return "queued", None
 
 
+def job_state(case: Case, jobs: list[Job], confirmed: bool) -> str:
+    """Job state machine of the Milestone 2 diagrams, derived for the case's whole pipeline (see base.JOB_STATE):
+    QUEUED, PROCESSING, AWAITING_TOOTH_CONFIRMATION (segmented, target tooth not yet confirmed), DESIGNED
+    (analysis made a design version), EXPORTED, FAILED."""
+    status, _ = derive_status(case, jobs)
+    if status == "exported":
+        return "EXPORTED"
+    if status == "failed":
+        return "FAILED"
+    if status == "queued":
+        return "QUEUED"
+    if status == "processing":
+        segmented = [j for (t, _), j in latest_by_key(jobs).items() if t == "segmentation"]
+        if segmented and all(j.status == "succeeded" for j in segmented) and not confirmed:
+            return "AWAITING_TOOTH_CONFIRMATION"
+        return "PROCESSING"
+    if not confirmed or not case.designs:
+        return "AWAITING_TOOTH_CONFIRMATION"
+    return "DESIGNED"
+
+
 def refresh_status(db: Session, case: Case) -> tuple[str, str | None]:
     status, reason = derive_status(case, list(case.jobs))
     case.status = status
@@ -277,6 +298,7 @@ def detail(db: Session, case: Case) -> dict:
         select(func.count()).select_from(AuditEntry).where(
             AuditEntry.case_id == case.case_id, AuditEntry.action.like("Target tooth%"))) > 0
     out.update(scans=scans, jobs=jobs, teeth=teeth, target_confirmed=bool(confirmed),
+               job_state=job_state(case, list(case.jobs), bool(confirmed)),
                target_match={"matched": case.target_fdi in found, "fdi": case.target_fdi} if teeth else None,
                latest_design=_design_view(case))
     return out
@@ -292,3 +314,17 @@ def _design_view(case: Case) -> dict | None:
 
 def regions_for(db: Session, job: Job) -> list[ToothRegion]:
     return list(job.regions)
+
+
+def matches(case: Case, regions: list[ToothRegion]) -> bool:
+    """FdiNumbering.matches as used by the case: is the ordered target tooth among the numbered regions?"""
+    return case.target_fdi is not None and any(r.fdi == case.target_fdi for r in regions)
+
+
+class CaseService:
+    """CaseService «control» of the class diagram (validateFile, create, setTarget)."""
+    validate_file = staticmethod(validate_file)
+    create = staticmethod(create)
+    set_target = staticmethod(set_target)
+    detail = staticmethod(detail)
+    refresh_status = staticmethod(refresh_status)

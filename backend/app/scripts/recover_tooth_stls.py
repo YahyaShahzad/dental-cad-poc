@@ -23,7 +23,7 @@ from ..domain.models import Job
 from ..gateways.storage import get_storage, seg_key, tooth_key
 from ..schemas.dimensions import DimensionInputs
 from ..services import job_queue
-from ..worker.dimensions_worker import _load_arch
+from ..pipeline.dimensions_worker import _load_arch
 
 
 def recover(apply: bool) -> int:

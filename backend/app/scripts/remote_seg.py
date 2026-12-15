@@ -10,7 +10,7 @@ at the start of every segmentation job, so no restart is needed.
 import sys
 
 from ..config import get_settings
-from ..worker import remote_segmentation as rs
+from ..pipeline import remote_segmentation as rs
 
 
 def _status(url: str) -> int:

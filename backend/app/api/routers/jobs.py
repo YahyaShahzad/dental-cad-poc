@@ -1,11 +1,13 @@
-"""JobController: job status, retry, result; notifications."""
+"""JobController: getJob, confirmTarget, retryJob, listNotifications (+ job result, mark notification read)."""
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ...db.session import get_db
-from ...domain.models import Notification, User
+from ...domain.models import Case, User
+from ...schemas.dimensions import AnalysisOptions
 from ...gateways.storage import get_storage, job_result_key
 from ...services import case_service, dimensions_service, job_queue, notification_service
 from ..deps import current_user, lab_user, load_job
@@ -19,6 +21,34 @@ def get_job(job_id: str, db: Session = Depends(get_db), user: User = Depends(lab
     out = case_service.job_summary(job)
     out["case_id"] = str(job.case_id)
     return out
+
+
+class TargetBody(BaseModel):
+    target_fdi: int
+    confirmed: bool = True
+    run_analysis: bool = True
+    options: AnalysisOptions | None = None
+
+
+def confirm_target_for_case(db: Session, user: User, case: Case, body: TargetBody) -> dict:
+    """UC04 sequence: CaseService.setTarget (records the audit entry), then JobQueue.resume."""
+    case = case_service.lock_case(db, case.case_id)
+    changed = case_service.set_target(db, user, case, body.target_fdi)
+    jobs = []
+    if body.confirmed and body.run_analysis:
+        jobs = job_queue.resume(db, case, user, body.options.model_dump(exclude_unset=True) if body.options else {})
+    db.commit()
+    job_queue.enqueue_all(jobs)
+    db.refresh(case)
+    return {"changed": changed, "jobs": [case_service.job_summary(j) for j in jobs],
+            "case": case_service.detail(db, case)}
+
+
+@router.post("/jobs/{job_id}/confirm-target")
+def confirm_target(job_id: str, body: TargetBody, db: Session = Depends(get_db), user: User = Depends(lab_user)):
+    """JobController.confirmTarget: job_id is the case's segmentation job (any job of the case is accepted)."""
+    job = load_job(job_id, db, user)
+    return confirm_target_for_case(db, user, job.case, body)
 
 
 @router.post("/jobs/{job_id}/retry", status_code=202)

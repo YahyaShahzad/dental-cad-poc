@@ -91,3 +91,23 @@ Person asked to connect the project to Kaggle so segmentation runs on a free Kag
   Historical nearest-centroid labels are still produced (`labels_baseline.u8`) and used by the parity script.
   Details and measured comparison: `docs/SEGMENTATION_TRANSFER.md`. No new dependency (scipy max-flow).
 - Not committed until the person has checked it on the PC.
+
+## 2026-12-15 Code aligned with the Milestone 2 diagrams (person chose "Full code alignment", POC only)
+
+- Person: "Execute C but only features included in POC and just create the classes for non poc but they shouldn't
+  have functionality only structure". Mapping and before/after table: `docs/DIAGRAM_CODE_MAPPING.md`.
+- Real (POC): JobController.confirmTarget (`POST /jobs/{id}/confirm-target`, old `/cases/{id}/target` kept),
+  JobQueue.find/resume, AuthService.setRole/removeUser and AuditService.list moved out of the admin router,
+  diagram-named classes over the existing modules (CaseService, JobQueue, PipelineWorker, Preprocessor,
+  FdiNumbering, MarginDetector, InsertionDirectionFinder, UndercutAnalyzer.detect, StlExporter, ...), migration 0004
+  (DATABASE_DESIGN §4), User/Lab/Design/Invitation state machines on the entities, Job state derived per case.
+- Structure only (raise `NotInPocError`, API 501 `not_in_poc`): `dental_ai/crown_design/` (CrownDesigner,
+  CrownGenerator, ConstraintChecker, CementGapBuilder, DimensionFitter, ContactAdjuster, OcclusionAdjuster,
+  GeometryValidator, MeshRepairer), UndercutAnalyzer.blockOut, LabService, InvitationService, LabController,
+  InvitationController, admin invite/resend/cancel, PlatformController lab operations, IdentityGateway,
+  SignInService, RegisterLabPage, AcceptInvitationPage.
+- `backend/app/worker` renamed `backend/app/pipeline` (diagram name). Celery task names are unchanged
+  (`pipeline.segment`, `analysis.run_chain`, ...); the Celery command is now `celery -A app.pipeline.celery_app`, so
+  worker images must be rebuilt.
+- Not changed: no repository layer was added (services use the SQLAlchemy session directly); AI behaviour and
+  parity unchanged (no existing AI function edited, new classes only delegate).

@@ -33,6 +33,18 @@ class DilatedToothSegNet:
         self.forward_passes = 0
         self.on_pass = None  # optional callback(forward_passes) for progress reporting; does not touch outputs
 
+    @classmethod
+    def load_checkpoint(cls, checkpoint_path: str, device: str | None = None, **kw) -> "DilatedToothSegNet":
+        """DilatedToothSegNet.loadCheckpoint of the class diagram: checkpoint.load_checkpoint (epoch 35 / step
+        21104 / SHA-256 verified) wrapped in the segmenter. kw: expected_sha256, seed, mode."""
+        from .checkpoint import load_checkpoint
+        sha = {"expected_sha256": kw.pop("expected_sha256")} if "expected_sha256" in kw else {}
+        return cls(load_checkpoint(checkpoint_path, device=device, **sha), **kw)
+
+    @property
+    def device(self) -> str:
+        return self.model.device
+
     @property
     def version(self) -> str:
         return self.model.version

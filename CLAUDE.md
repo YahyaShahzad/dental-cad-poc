@@ -35,7 +35,7 @@ Every value has a status: `measured`, `estimated`, `low_confidence`, `unavailabl
 
 ## Code layout
 
-`frontend/` · `backend/app/{api/routers,services,domain/models,schemas,gateways,worker}` · `backend/alembic/` · `ai_engine/dental_ai/` (pure Python, no DB/HTTP imports) · `models/` and `samples/` are git-ignored.
+`frontend/` · `backend/app/{api/routers,services,domain/models,schemas,gateways,pipeline}` · `backend/alembic/` · `ai_engine/dental_ai/` (pure Python, no DB/HTTP imports) · `models/` and `samples/` are git-ignored.
 
 Class names follow the class diagram (CaseController, CaseService, JobQueue, PipelineWorker, Preprocessor, SegmentationModel, DilatedToothSegNet, FdiNumbering, MarginDetector, InsertionDirectionFinder, StlExporter, StorageGateway, …). Do not rename, merge or drop them. New classes only as listed in ARCHITECTURE §8.
 

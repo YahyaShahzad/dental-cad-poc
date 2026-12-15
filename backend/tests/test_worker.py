@@ -51,7 +51,7 @@ class FakeSeg:
 
 
 def test_upload_to_segmented_case(client, monkeypatch):
-    from app.worker import pipeline_worker as pw
+    from app.pipeline import pipeline_worker as pw
     monkeypatch.setattr(pw, "get_model", lambda: FakeSeg())
     login(client)
     SENT.clear()
@@ -107,7 +107,7 @@ def test_upload_to_segmented_case(client, monkeypatch):
 
 
 def test_bad_mesh_and_wrong_units_fail_with_reason(client):
-    from app.worker import pipeline_worker as pw
+    from app.pipeline import pipeline_worker as pw
     login(client)
     # valid header, metres instead of millimetres (largest extent 0.04)
     import struct
@@ -131,15 +131,17 @@ def test_analysis_chain_report_margin_edit_and_export(client, monkeypatch):
     import io
     import zipfile
 
-    from app.worker import analysis_worker, export_worker
-    from app.worker import pipeline_worker as pw
+    from app.pipeline import analysis_worker, export_worker
+    from app.pipeline import pipeline_worker as pw
     login(client)
     case = next(c for c in client.get("/api/v1/cases").json() if c["status"] == "ready_for_review")
     detail = client.get(f"/api/v1/cases/{case['case_id']}").json()
     teeth = sorted(detail["teeth"], key=lambda t: -t["face_count"])
     target = teeth[0]["fdi"]
-    SENT.clear()
-    r = client.post(f"/api/v1/cases/{case['case_id']}/target", json={"target_fdi": target})
+    assert detail["job_state"] == "AWAITING_TOOTH_CONFIRMATION"
+    SENT.clear()  # JobController.confirmTarget (UC04); /cases/{id}/target is the same operation
+    r = client.post(f"/api/v1/jobs/{detail['jobs']['segmentation']['job_id']}/confirm-target",
+                    json={"target_fdi": target})
     assert r.status_code == 200 and [j["type"] for j in r.json()["jobs"]] == list(
         ("gumline", "margin", "contacts", "insertion", "undercut", "dimensions", "report"))
     (task, ids), = SENT
@@ -158,6 +160,8 @@ def test_analysis_chain_report_margin_edit_and_export(client, monkeypatch):
     assert "Not a medical device" in get_storage().get(rep["files"]["html"]).decode()
 
     if a["margin"]["job"]["status"] == "succeeded":
+        d = client.get(f"/api/v1/cases/{case['case_id']}").json()
+        assert d["job_state"] == "DESIGNED" and d["latest_design"]["status"] == "designed"
         design_id = a["margin"]["result"]["values"]["design_id"]
         cp = a["margin"]["result"]["values"]["control_points"]
         SENT.clear()
@@ -226,7 +230,7 @@ def test_viewer_contract_fields(client):
 
 def test_stop_during_local_segmentation(client, monkeypatch):
     """Stop button while the model runs: the worker stops at the next pass, saves nothing, keeps 'cancelled'."""
-    from app.worker import pipeline_worker as pw
+    from app.pipeline import pipeline_worker as pw
 
     class StoppedAfterFirstPass(FakeSeg):
         def segment(self, V, F):

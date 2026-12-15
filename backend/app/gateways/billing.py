@@ -13,4 +13,12 @@ def current_plan(db: Session, lab_id) -> Plan | None:
 
 
 def sync_subscription(*_, **__):
-    raise NotImplementedError("Billing is not part of the POC")
+    from ..not_in_poc import not_in_poc
+    not_in_poc("Billing")
+
+
+class BillingGateway:
+    """BillingGateway «boundary» of the class diagram (mode = "test")."""
+    mode = MODE
+    current_plan = staticmethod(current_plan)
+    sync_subscription = staticmethod(sync_subscription)

@@ -72,3 +72,8 @@ def find(m: trimesh.Trimesh, initial_axis, long_axis, inputs: dict | None = None
     return result(status, values, reason, inputs=inputs,
                   parameters={"max_angle_deg": MAX_ANGLE_DEG, "samples": N_SAMPLES, "lambda_mm2_per_deg": LAMBDA,
                               "refine": f"Nelder-Mead on best {TOP_K}", "ray_backend": rc.backend})
+
+
+class InsertionDirectionFinder:
+    """InsertionDirectionFinder «control» of the class diagram."""
+    find = staticmethod(find)

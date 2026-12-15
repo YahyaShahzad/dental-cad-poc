@@ -9,7 +9,7 @@ from datetime import datetime
 from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from .base import (CASE_STATUS, DESIGN_STATUS, JAWS, JOB_STATUS, JOB_TYPES, MATERIALS, RESTORATIONS,
+from .base import (StatusMachine, CASE_STATUS, DESIGN_STATUS, JAWS, JOB_STATUS, JOB_TYPES, MATERIALS, RESTORATIONS,
                    SCAN_FORMATS, SHADES, Base, in_list, ts_now, uuid_pk)
 
 _owned = dict(cascade="all, delete-orphan", passive_deletes=False)
@@ -95,7 +95,7 @@ class ToothRegion(Base):
     job = relationship("Job", back_populates="regions")
 
 
-class Design(Base):
+class Design(StatusMachine, Base):
     __tablename__ = "design"
     __table_args__ = (CheckConstraint(in_list("status", DESIGN_STATUS), name="status"),
                       UniqueConstraint("case_id", "version", name="uq_design_case_version"))
@@ -106,7 +106,9 @@ class Design(Base):
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     mesh_key: Mapped[str | None] = mapped_column(Text)
     margin_key: Mapped[str | None] = mapped_column(Text)
-    status: Mapped[str] = mapped_column(Text, nullable=False, default="draft")
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="designed")
+    # Design state machine: a margin edit makes a new version (DESIGNED); approval is the dentist link (non-POC).
+    TRANSITIONS = {"designed": ("approved",), "approved": ()}
     created_at: Mapped[datetime] = ts_now()
 
     case = relationship("Case", back_populates="designs")

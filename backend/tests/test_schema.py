@@ -1,4 +1,5 @@
-"""Phase 2: migrations create exactly the ERD (0001) and the approved additions (0002)."""
+"""Phase 2: migrations create exactly the ERD (0001), the approved additions (0002, 0003) and the Milestone 2
+diagram alignment (0004: A5 app_user.identity_id/status, A6 invitation table, lab and design status values)."""
 import uuid
 
 import pytest
@@ -49,6 +50,11 @@ ERD_FKS = {("subscription", "lab_id", "lab"), ("subscription", "plan_id", "plan"
 ADDITIONS = {"app_user": [("display_name", "text")],
              "audit_entry": [("case_id", "uuid"), ("entity_id", "uuid"), ("actor_label", "text")],
              "dental_case": [("case_number", "int")], "scan": [("original_name", "text")]}
+ADDITIONS_0004 = {"app_user": [("identity_id", "text"), ("status", "text")]}
+INVITATION = [("invitation_id", "uuid"), ("lab_id", "uuid"), ("user_id", "uuid"), ("invited_by", "uuid"),
+              ("token_hash", "text"), ("status", "text"), ("expires_at", "ts"), ("created_at", "ts")]
+INVITATION_FKS = {("invitation", "lab_id", "lab"), ("invitation", "user_id", "app_user"),
+                  ("invitation", "invited_by", "app_user")}
 PG = {"uuid": "UUID", "text": "TEXT", "int": "INTEGER", "float": "DOUBLE PRECISION", "bool": "BOOLEAN",
       "ts": "TIMESTAMP", "date": "DATE"}
 
@@ -61,10 +67,11 @@ def _schema():
     return tables, fks
 
 
-def _expected(extra=None):
+def _expected(*extras):
     out = {t: [(c, PG[k]) for c, k in cols] for t, cols in ERD.items()}
-    for t, cols in (extra or {}).items():
-        out[t] = out[t] + [(c, PG[k]) for c, k in cols]
+    for extra in extras:
+        for t, cols in extra.items():
+            out[t] = out.get(t, []) + [(c, PG[k]) for c, k in cols]
     return out
 
 
@@ -83,11 +90,41 @@ def test_0001_is_exactly_the_erd(cfg):
     assert fks == ERD_FKS
 
 
-def test_head_is_erd_plus_approved_additions(cfg):
-    command.upgrade(cfg, "head")
+def test_0003_is_erd_plus_approved_additions(cfg):
+    command.upgrade(cfg, "0003_dimensions_job")
     tables, fks = _schema()
     assert tables == _expected(ADDITIONS)
     assert fks == ERD_FKS | {("audit_entry", "case_id", "dental_case")}
+
+
+def test_head_has_the_16_tables_of_the_milestone2_erd(cfg):
+    command.upgrade(cfg, "head")
+    tables, fks = _schema()
+    assert len(tables) == 16
+    assert tables == _expected(ADDITIONS, ADDITIONS_0004, {"invitation": INVITATION})
+    assert fks == ERD_FKS | {("audit_entry", "case_id", "dental_case")} | INVITATION_FKS
+
+
+def test_0004_status_values_and_backfill(cfg):
+    command.downgrade(cfg, "0003_dimensions_job")
+    e = create_engine(TEST_DB)
+    lab, gone = uuid.uuid4(), uuid.uuid4()
+    with e.begin() as c:
+        c.execute(text("insert into lab(lab_id,name,status) values (:l,'L','inactive')"), {"l": lab})
+        c.execute(text("insert into app_user(user_id,lab_id,email,password_hash,role,active) "
+                       "values (:u,:l,'gone@b.c','x','lab_technician',false)"), {"u": gone, "l": lab})
+    command.upgrade(cfg, "head")
+    with e.begin() as c:
+        assert c.execute(text("select status from lab where lab_id=:l"), {"l": lab}).scalar() == "suspended"
+        assert c.execute(text("select status from app_user where user_id=:u"), {"u": gone}).scalar() == "removed"
+    for sql in ("update lab set status='inactive' where lab_id=:l",
+                "update app_user set status='deleted' where lab_id=:l",
+                "insert into invitation(lab_id,invited_by,token_hash,status,expires_at) "
+                "values (:l,:u,'t','sent',now())"):
+        with pytest.raises(IntegrityError), e.begin() as c:
+            c.execute(text(sql), {"l": lab, "u": gone})
+    command.downgrade(cfg, "base")
+    command.upgrade(cfg, "head")
 
 
 def test_downgrade_to_base_and_back(cfg):

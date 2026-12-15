@@ -37,7 +37,7 @@ def save_margin_edit(db: Session, user: User, design: Design, control_points) ->
     res["values"]["fdi"] = v.get("fdi")
     res["values"]["coverage"] = v.get("coverage")
     top = db.scalar(select(func.max(Design.version)).where(Design.case_id == design.case_id)) or 0
-    new = Design(case_id=design.case_id, version=top + 1, status="draft", parent_id=design.design_id)
+    new = Design(case_id=design.case_id, version=top + 1, status="designed", parent_id=design.design_id)
     db.add(new)
     db.flush()
     new.margin_key = margin_key(new.design_id)

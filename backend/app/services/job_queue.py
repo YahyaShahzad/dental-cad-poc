@@ -1,4 +1,4 @@
-"""JobQueue (ARCH.png): job rows + Celery dispatch.
+"""JobQueue (class diagram: enqueue, resume, retry, find, setStatus): job rows + Celery dispatch.
 
 The ERD `job` table has no parameter column, so each job's parameters (scan_id, target FDI, options) are stored
 as `jobs/{job_id}/params.json` in MinIO. Celery messages carry only the job id (ARCHITECTURE §9).
@@ -23,7 +23,7 @@ TASK_FOR_TYPE = {
 
 def _send(task: str, payload) -> None:
     """payload: a job id (str) or a list of job ids (analysis chain)."""
-    from ..worker.celery_app import celery_app
+    from ..pipeline.celery_app import celery_app
     celery_app.send_task(task, args=[payload])
 
 
@@ -104,3 +104,38 @@ def latest(db: Session, case_id, type_: str | None = None) -> list[Job]:
     if type_:
         q = q.where(Job.type == type_)
     return list(db.scalars(q.order_by(Job.job_id.desc())))  # ids are UUIDv7: newest first
+
+
+def find(db: Session, job_id) -> Job | None:
+    """JobQueue.find (UC04, UC08, UC10)."""
+    return db.get(Job, job_id)
+
+
+def resume(db: Session, case, user, options: dict | None = None) -> list[Job]:
+    """JobQueue.resume (UC04): after the target tooth is confirmed, continue the pipeline from "Detect margin line".
+
+    The POC keeps one job row per module, so resuming creates the analysis jobs for the confirmed tooth (or, while
+    segmentation is still running, a deferred dimensions job). Call `enqueue_all` after the commit."""
+    from . import analysis_service, dimensions_service
+    options = options or {}
+    scan, seg = dimensions_service.target_segmentation(case, list(case.jobs))
+    if seg and seg.status == "succeeded":
+        return analysis_service.start(db, case, user, options=options)
+    if seg and seg.status in ACTIVE:
+        dimensions_service.create(db, case, options, scan=scan, segmentation=seg)
+    return []
+
+
+def enqueue_all(jobs: list[Job]) -> None:
+    """Dispatch jobs made by `resume` (one analysis chain)."""
+    from . import analysis_service
+    analysis_service.enqueue(jobs)
+
+
+class JobQueue:
+    """JobQueue «control» of the class diagram."""
+    enqueue = staticmethod(enqueue)
+    resume = staticmethod(resume)
+    retry = staticmethod(retry)
+    find = staticmethod(find)
+    set_status = staticmethod(set_status)

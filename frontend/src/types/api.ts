@@ -89,6 +89,8 @@ export interface Case {
   can_stop?: boolean
   /** ➕ API note: step 2 is enabled only after the target is confirmed (UI_SPECIFICATION §2). */
   target_confirmed?: boolean
+  /** Job state machine of the Milestone 2 diagrams, derived per case (docs/DIAGRAM_CODE_MAPPING.md §6) */
+  job_state?: 'QUEUED' | 'PROCESSING' | 'AWAITING_TOOTH_CONFIRMATION' | 'DESIGNED' | 'EXPORTED' | 'FAILED'
 }
 
 export interface CaseSummary {

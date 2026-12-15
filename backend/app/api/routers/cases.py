@@ -1,17 +1,16 @@
 """CaseController: create/list/get cases, scans, target confirmation, segmentation outputs, tooth meshes."""
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...db.session import get_db
 from ...domain.models import Case, User
 from ...gateways.storage import get_storage, scan_metadata_key, seg_key, tooth_key
-from ...schemas.dimensions import AnalysisOptions
-from ...services import analysis_service, audit_service, case_service, dimensions_service, job_queue
+from ...services import audit_service, case_service, job_queue
 from ...services.case_service import IncomingFile
 from ..deps import lab_user, load_case
+from .jobs import TargetBody, confirm_target_for_case
 
 router = APIRouter(prefix="/cases", tags=["cases"])
 
@@ -56,31 +55,10 @@ def get_case(case_id: str, db: Session = Depends(get_db), user: User = Depends(l
     return case_service.detail(db, load_case(case_id, db, user))
 
 
-class TargetBody(BaseModel):
-    target_fdi: int
-    confirmed: bool = True
-    run_analysis: bool = True
-    options: AnalysisOptions | None = None
-
-
 @router.post("/{case_id}/target")
 def confirm_target(case_id: str, body: TargetBody, db: Session = Depends(get_db), user: User = Depends(lab_user)):
-    case = load_case(case_id, db, user)
-    case = case_service.lock_case(db, case.case_id)
-    changed = case_service.set_target(db, user, case, body.target_fdi)
-    jobs = []
-    if body.confirmed and body.run_analysis:
-        options = body.options.model_dump(exclude_unset=True) if body.options else {}
-        scan, seg = dimensions_service.target_segmentation(case, list(case.jobs))
-        if seg and seg.status == "succeeded":
-            jobs = analysis_service.start(db, case, user, options=options)
-        elif seg and seg.status in ("queued", "running"):
-            dimensions_service.create(db, case, options, scan=scan, segmentation=seg)
-    db.commit()
-    analysis_service.enqueue(jobs)
-    db.refresh(case)
-    return {"changed": changed, "jobs": [case_service.job_summary(j) for j in jobs],
-            "case": case_service.detail(db, case)}
+    """Kept for the current frontend; same operation as JobController.confirmTarget (POST /jobs/{id}/confirm-target)."""
+    return confirm_target_for_case(db, user, load_case(case_id, db, user), body)
 
 
 @router.post("/{case_id}/stop")

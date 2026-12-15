@@ -19,7 +19,7 @@ def current_user(db: Session = Depends(get_db), session: str | None = Cookie(Non
         token = authorization[7:]
     uid = read_token(token) if token else None
     user = db.get(User, uid) if uid else None
-    if not user or not user.active:
+    if not user or not user.can_sign_in:
         raise HTTPException(401, "Sign in to continue.")
     return user
 

@@ -122,7 +122,7 @@ up to about 12 h; daily usage caps. Regenerate the notebook after editing the Ka
 - `kaggle/seg_server.py`: the GPU server (standard library HTTP; ai_engine does the work).
 - `kaggle/make_notebook.py` writes `kaggle/dental_cad_gpu_segmentation.ipynb`; `kaggle/make_colab_notebook.py` writes the Colab version `kaggle/dental_cad_colab_segmentation.ipynb` from the same cells.
 - `kaggle/build_bundle.py` writes `kaggle/dental_gpu_code.zip` (ai_engine, seg_server.py, self-test scan + CPU labels).
-- `backend/app/worker/remote_segmentation.py`: PC-side client and checks; `backend/app/scripts/remote_seg.py`: set-url / status / clear.
+- `backend/app/pipeline/remote_segmentation.py`: PC-side client and checks; `backend/app/scripts/remote_seg.py`: set-url / status / clear.
 - Settings: `SEGMENTATION_BACKEND`, `REMOTE_SEG_URL`, `REMOTE_SEG_TOKEN`, `REMOTE_SEG_FALLBACK` (`backend/app/config.py`, `.env.example`).
 
 ## Facts, assumptions, open points

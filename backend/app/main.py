@@ -29,6 +29,12 @@ async def validation_error(_: Request, exc: RequestValidationError):
                         status_code=422)
 
 
+@app.exception_handler(NotImplementedError)
+async def not_in_poc_error(_: Request, exc: NotImplementedError):
+    """Structure-only diagram classes (not_in_poc.py, dental_ai.crown_design) raise NotImplementedError."""
+    return JSONResponse(error_body("not_in_poc", str(exc) or "This feature is not part of the POC."), status_code=501)
+
+
 @app.exception_handler(CaseError)
 async def case_error(_: Request, exc: CaseError):
     return JSONResponse(error_body(exc.code, str(exc), {"field": exc.field} if exc.field else {}),
@@ -65,7 +71,7 @@ def _minio():
 def _gpu_workers() -> int | None:
     """Number of Celery workers consuming the gpu queue (None when the broker cannot be asked)."""
     try:
-        from .worker.celery_app import celery_app
+        from .pipeline.celery_app import celery_app
         queues = celery_app.control.inspect(timeout=1.0).active_queues() or {}
         return sum(1 for qs in queues.values() if any(q.get("name") == "gpu" for q in qs))
     except Exception:
@@ -85,8 +91,9 @@ def workers():
     return {"gpu_workers": _gpu_workers()}
 
 
-from .api.routers import admin, analysis, auth, cases, designs, exports, jobs, stubs  # noqa: E402
+from .api.routers import (admin, analysis, auth, cases, designs, exports, invitations, jobs, labs,  # noqa: E402
+                          platform, stubs, usage)
 
-for r in (auth.router, cases.router, analysis.router, jobs.router, designs.router, exports.router, admin.router,
-          stubs.router):
+for r in (auth.router, labs.router, invitations.router, cases.router, analysis.router, jobs.router, designs.router,
+          exports.router, usage.router, admin.router, platform.router, stubs.router):
     app.include_router(r, prefix=API)

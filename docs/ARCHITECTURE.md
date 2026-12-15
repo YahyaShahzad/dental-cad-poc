@@ -35,7 +35,7 @@ Six Compose services: `frontend` (Vite dev / nginx static), `api`, `worker`, `po
 | Presentation (boundary) | LoginPage, CaseFormPage, CaseDetailPage, ViewerPage, ExportPanel, DashboardPage, PlatformAdminPage | `frontend/src/pages/*`, `frontend/src/workspace/*` |
 | API (control) | AuthController, CaseController, JobController, DesignController, ExportController, UsageController, AdminController, PlatformController | `backend/app/api/routers/{auth,cases,jobs,designs,exports,usage,admin,platform}.py` |
 | Application (control) | AuthService, CaseService, QuotaService, JobQueue, AuditService, MeteringService, NotificationService | `backend/app/services/*.py` |
-| AI pipeline (control) | PipelineWorker, Preprocessor, SegmentationModel, DilatedToothSegNet, FdiNumbering, MarginDetector, InsertionDirectionFinder, CrownGenerator, ConstraintChecker, MeshRepairer, StlExporter | `backend/app/worker/` (PipelineWorker, Celery tasks) + `ai_engine/dental_ai/*` (pure Python, no DB/HTTP) |
+| AI pipeline (control) | PipelineWorker, Preprocessor, SegmentationModel, DilatedToothSegNet, FdiNumbering, MarginDetector, InsertionDirectionFinder, CrownGenerator, ConstraintChecker, MeshRepairer, StlExporter | `backend/app/pipeline/` (PipelineWorker, Celery tasks) + `ai_engine/dental_ai/*` (pure Python, no DB/HTTP); crown design classes are structure only in `ai_engine/dental_ai/crown_design/` |
 | Domain (entity) | 15 entity classes | `backend/app/domain/models/*.py` |
 | Gateways (boundary) | StorageGateway, BillingGateway | `backend/app/gateways/{storage,billing}.py` |
 
@@ -80,7 +80,7 @@ backend/app/
   domain/models/     15 ORM classes (+ migration-0002 columns)
   schemas/           pydantic request/response models
   gateways/          storage.py (put/get/signed_url), billing.py (stub, mode="test")
-  worker/            celery_app.py, tasks.py, pipeline_worker.py
+  pipeline/          celery_app.py, tasks.py, pipeline_worker.py (was worker/, renamed 2026-12-15)
 alembic/             0001_erd_baseline.py, 0002_poc_additions.py
 ```
 
@@ -132,6 +132,8 @@ Export (POST /exports) → task export → zip bundle → export_file row → us
 | `BoundaryRefiner` (inside `LabelPostprocessor`) | Geometry-aware refinement of tooth boundaries on the original mesh (graph cut); approved 2026-12-15, on by default, raw and unrefined labels kept (SEGMENTATION_TRANSFER.md §4) | `ai_engine/dental_ai/refine.py` |
 | `PredictionTransfer` implemented | Closest-triangle transfer with probabilities, source triangle, distance and margin; nearest-centroid kept as baseline (SEGMENTATION_TRANSFER.md §3) | `ai_engine/dental_ai/transfer.py` |
 | `MeasurementQuality` | Measurement-specific quality (segmentation, mesh, anatomy, units, stability) for the dimensions engine; approved 2026-12-15, to be built in Phase 5 of the improvement plan (PHASE1_AUDIT.md §4) | `ai_engine/dental_ai/analysis/` |
+
+| Milestone 2 diagram classes (2026-12-15) | The Milestone 2 class diagram adds LabController, InvitationController, LabService, InvitationService, IdentityGateway, SignInService, RegisterLabPage, AcceptInvitationPage, Invitation, CrownDesigner, CementGapBuilder, DimensionFitter, ContactAdjuster, OcclusionAdjuster, GeometryValidator, UndercutAnalyzer; the coding architecture adds ExportService, MeasurementService, ReportService. Built: real for POC behaviour, structure only (NotInPocError, 501) otherwise | `docs/DIAGRAM_CODE_MAPPING.md` |
 
 Not added: microservices, message buses, websockets, a separate model server. ➕ An LLM is called by the report task only, through `ReportWriter` (ANALYSIS_METHODS §6; provider open), with the deterministic template as fallback.
 

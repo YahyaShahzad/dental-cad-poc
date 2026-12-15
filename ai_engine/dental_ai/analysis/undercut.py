@@ -90,3 +90,14 @@ def analyse(m: trimesh.Trimesh, vertex_ids: np.ndarray, d, inputs: dict | None =
                   "geometric estimate on an open scan surface" if status_on_scan == "estimated" else None,
                   inputs=inputs, parameters={"ray_offset_mm": OFFSET_MM, "grid_mm": GRID_MM,
                                              "ray_backend": RayCaster(m).backend})
+
+
+class UndercutAnalyzer:
+    """UndercutAnalyzer «control» of the class diagram: detect (undercut map for a path of insertion, POC) and
+    blockOut (fill undercuts on the die before crown design, not part of the POC)."""
+    detect = staticmethod(analyse)
+
+    @staticmethod
+    def block_out(region, mask):
+        from ..not_in_poc import not_in_poc
+        not_in_poc("Undercut block-out (crown design)")

@@ -1,4 +1,5 @@
-"""DesignController: margin data and margin edits (core); crown parameters and approval (stubs)."""
+"""DesignController: getDesign, saveEdit (margin edit -> new design version), approve (dentist link, not part of the
+POC: 501); crown edits are not part of the POC either."""
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -28,7 +29,7 @@ class MarginEdit(BaseModel):
 
 
 @router.put("/{design_id}/margin", status_code=201)
-def save_margin(design_id: str, body: MarginEdit, db: Session = Depends(get_db), user: User = Depends(lab_user)):
+def save_edit(design_id: str, body: MarginEdit, db: Session = Depends(get_db), user: User = Depends(lab_user)):
     from ...services import design_service
     d = load_design(design_id, db, user)
     if len(body.control_points) < 4 or any(len(p) != 3 for p in body.control_points):

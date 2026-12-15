@@ -91,6 +91,22 @@ Deferred (documented only, not built in the POC):
 | D4 | `notification.case_id` | Linking notifications (C-15) |
 | D5 | `tooth_template.category` | Template categories in UI (C-12) |
 
+### Migration 0004: Milestone 2 diagram alignment (approved 2026-12-15)
+
+The person asked for full code alignment with the Milestone 2 diagrams (`fyp diagrams/05 ER diagrams`, 16 tables, and
+`06 State machine diagrams`), real for POC features and structure only for the rest.
+
+| # | Change | Why |
+|---|---|---|
+| A5 | `app_user.identity_id TEXT NULL`, `app_user.status TEXT NOT NULL DEFAULT 'active'` CHECK invited/pending/active/removed; backfilled from `active` (false -> removed). `active` stays and is kept in step | ERD `app_user`, User state machine. identity_id is unused in the POC (local passwords) |
+| A6 | `invitation(invitation_id, lab_id, user_id NULL, invited_by, token_hash UNIQUE, status, expires_at, created_at)`, status CHECK pending/accepted/cancelled/expired | 16th ERD table, Invitation state machine. Table only: invitations are not part of the POC |
+| A7 | `lab.status` CHECK pending/active/suspended (was active/inactive; inactive -> suspended) | Lab state machine |
+| A8 | `design.status` CHECK designed/approved (was draft/ready_for_review/approved/exported; all but approved -> designed). New designs are `designed` | Design state machine |
+
+`job.status` is unchanged (queued/running/succeeded/failed/cancelled per module job). The diagram's Job states
+(QUEUED, PROCESSING, AWAITING_TOOTH_CONFIRMATION, DESIGNED, EXPORTED, FAILED) describe one pipeline per case; they
+are derived per case by `case_service.job_state` and returned as `job_state` in `GET /cases/{id}`.
+
 ## 5. How POC results map onto existing tables
 
 | Result | Row | Blob |

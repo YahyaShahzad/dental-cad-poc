@@ -29,3 +29,10 @@ def links(db: Session, user: User, export_id: uuid.UUID) -> dict:
             files.append({"name": name, "url": st.signed_url(key, name), "size": st.size(key)})
     return {"export_id": str(e.export_id), "design_id": str(e.design_id), "created_at": e.created_at,
             "files": files}
+
+
+class ExportService:
+    """ExportService of the coding architecture diagram (requests and download links; the bundle is written by
+    StlExporter in the pipeline)."""
+    request = staticmethod(request)
+    links = staticmethod(links)

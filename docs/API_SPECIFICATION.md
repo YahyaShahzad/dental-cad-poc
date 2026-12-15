@@ -161,3 +161,18 @@ These are additions to the sections above; nothing above was removed or renamed.
 ## As built (2026-12-15)
 
 Where this document differs from the code, `docs/AS_BUILT.md` describes what was built: `display_units` on analysis results, report `generation` mode and metrics, object-valued `units` in export metadata (§3). Dimensions endpoints: `docs/ANATOMICAL_DIMENSIONS_API.md`.
+
+## Milestone 2 alignment (2026-12-15)
+
+| Route | Controller.operation | POC |
+|---|---|---|
+| `POST /jobs/{job_id}/confirm-target` `{target_fdi, confirmed?, run_analysis?, options?}` | JobController.confirmTarget | real; same body and answer as `POST /cases/{id}/target`, which stays |
+| `GET /cases/{id}` gains `job_state` | Job state machine (derived) | real |
+| `GET /auth/me`, users list: `status` | User state machine | real |
+| `POST /admin/invitations`, `POST /admin/invitations/{id}/resend`, `DELETE /admin/invitations/{id}` | AdminController.inviteUser / resendInvitation / cancelInvitation | 501 |
+| `POST /labs/register`, `POST /labs/confirm` | LabController.registerLab / confirmRegistration | 501 |
+| `POST /invitations/{token}/accept` | InvitationController.acceptInvitation | 501 |
+| `GET /platform/labs`, `POST /platform/labs/{id}/suspend`, `POST /platform/labs/{id}/reactivate` | PlatformController.listLabs / suspendLab / reactivateLab | 501 |
+
+UsageController moved to `api/routers/usage.py` and PlatformController to `api/routers/platform.py` (same routes).
+Any `NotImplementedError` (structure-only classes) is answered as 501 `not_in_poc`.

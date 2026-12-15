@@ -25,3 +25,19 @@ def export_tooth(V, F, labels, c, path):
     t = tooth_mesh(V, F, labels, c)
     t.export(path)
     return t
+
+
+class StlExporter:
+    """StlExporter «control» of the class diagram: writeStl (one tooth, original coordinates, mm) and
+    writeMetadata (JSON next to the files). The POC exports teeth and labels, not a crown (crown design is not
+    part of the POC)."""
+
+    @staticmethod
+    def write_stl(V, F, labels, c, path):
+        return export_tooth(V, F, labels, c, path)
+
+    @staticmethod
+    def write_metadata(metadata: dict, path) -> None:
+        import json
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(metadata, f, indent=2, default=str)

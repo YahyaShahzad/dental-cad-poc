@@ -180,7 +180,15 @@ export function PlatformRulesPage() {
           <Button variant="primary" onClick={() => act(() => api.saveMaterialRules(rules.data ?? []))}>Save material rules</Button>
         </div>
       </Card>
-      <div style={{ marginTop: 14, maxWidth: 1080 }}><NotInPoc>Templates and material rules are read-only seed data in the POC; saving calls stub endpoints.</NotInPoc></div>
+      <Card className="template-card">
+        <h3 className="card-title" style={{ margin: 0 }}>Lab accounts</h3>
+        <div className="row">
+          <span>List, suspend and reactivate labs (PlatformAdminPage: listLabs, suspendLab, reactivateLab).</span>
+          <Button disabled>Suspend lab</Button>
+          <Button disabled>Reactivate lab</Button>
+        </div>
+      </Card>
+      <div style={{ marginTop: 14, maxWidth: 1080 }}><NotInPoc>Templates and material rules are read-only seed data in the POC; saving calls stub endpoints. Lab management is not built.</NotInPoc></div>
     </div>
   )
 }

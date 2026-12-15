@@ -1,4 +1,4 @@
-"""Kaggle GPU path (docs/KAGGLE_GPU.md): kaggle/seg_server.py <-> app.worker.remote_segmentation, with the stand-in
+"""Kaggle GPU path (docs/KAGGLE_GPU.md): kaggle/seg_server.py <-> app.pipeline.remote_segmentation, with the stand-in
 model of test_worker.py. Checks that remote results equal a local run, that auth and model checks refuse, and that
 the worker falls back to local segmentation when the server is unreachable."""
 import os
@@ -49,7 +49,7 @@ def scan():
 
 
 def test_remote_result_equals_local_run(server, scan):
-    from app.worker.remote_segmentation import RemoteClient
+    from app.pipeline.remote_segmentation import RemoteClient
     from dental_ai.pipeline import Options, run_segmentation
     c = RemoteClient(server(_fake()), TOKEN)
     assert c.health()["model_version"] == APPROVED
@@ -66,7 +66,7 @@ def test_remote_result_equals_local_run(server, scan):
 
 
 def test_wrong_token_and_unapproved_model_are_refused(server):
-    from app.worker.remote_segmentation import RemoteClient, RemoteUnavailable
+    from app.pipeline.remote_segmentation import RemoteClient, RemoteUnavailable
     url = server(_fake())
     with pytest.raises(RemoteUnavailable, match="token"):
         RemoteClient(url, "x" * 40).health()
@@ -78,7 +78,7 @@ def test_wrong_token_and_unapproved_model_are_refused(server):
 
 
 def test_unreachable_server_is_unavailable():
-    from app.worker.remote_segmentation import RemoteClient, RemoteUnavailable
+    from app.pipeline.remote_segmentation import RemoteClient, RemoteUnavailable
     with pytest.raises(RemoteUnavailable, match="not reachable"):
         RemoteClient("http://127.0.0.1:9", TOKEN).health()
     with pytest.raises(RemoteUnavailable, match="no remote"):
@@ -99,8 +99,8 @@ def test_server_rejects_bad_input(server):
 def test_worker_uses_remote_then_falls_back(server, scan, monkeypatch):
     """pipeline_worker._run_remote: remote result when the server is up; None (= run locally) when it is down."""
     from app.config import get_settings
-    from app.worker import pipeline_worker as pw
-    from app.worker import remote_segmentation as rs
+    from app.pipeline import pipeline_worker as pw
+    from app.pipeline import remote_segmentation as rs
     s = get_settings()
     monkeypatch.setattr(s, "remote_seg_token", TOKEN)
     monkeypatch.setattr(s, "remote_seg_fallback", "local")
@@ -122,8 +122,8 @@ def test_stop_cancels_the_remote_job(scan, monkeypatch):
     """Stop button on the remote path: the client sends DELETE /jobs/<id>; the server drops the job."""
     import time
 
-    from app.worker import remote_segmentation as rs
-    from app.worker.remote_segmentation import RemoteClient, RemoteStopped
+    from app.pipeline import remote_segmentation as rs
+    from app.pipeline.remote_segmentation import RemoteClient, RemoteStopped
     monkeypatch.setattr(rs, "POLL_S", 0.2)
 
     class Slow:

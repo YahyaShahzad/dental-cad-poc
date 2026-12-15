@@ -18,7 +18,7 @@ class LoginBody(BaseModel):
 
 def user_view(u: User) -> dict:
     return {"user_id": str(u.user_id), "display_name": u.display_name, "email": u.email, "role": u.role,
-            "lab_id": str(u.lab_id), "active": u.active}
+            "lab_id": str(u.lab_id), "active": u.active, "status": u.status}
 
 
 @router.post("/login")

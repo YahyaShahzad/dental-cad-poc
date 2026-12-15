@@ -62,3 +62,24 @@ def simplify16k(V, F):
         _, fi = trimesh.sample.sample_surface_even(t, 16000)
         t = trimesh.Trimesh(vertices=t.vertices, faces=t.faces[fi])
     return np.asarray(t.vertices, float), np.asarray(t.faces)
+
+
+class Preprocessor:
+    """Preprocessor «control» of the class diagram: clean (flat-base removal + 16,000-face simplification) and
+    align (24-rotation orientation search, orientation.search). Wraps the functions above without changing them."""
+
+    def __init__(self, target_faces: int = 16000):
+        if target_faces != 16000:  # the model was trained on 16k-face meshes (AI rules)
+            raise ValueError("Preprocessor.target_faces is fixed at 16000")
+        self.target_faces = target_faces
+
+    def clean(self, V, F, force_base_removal=None):
+        """Returns (V16, F16, base_info, kept): base removal is recorded in base_info (never silent)."""
+        Vb, Fb, info, kept = remove_base_tracked(V, F, force=force_base_removal)
+        V16, F16 = simplify16k(Vb, Fb)
+        return V16, F16, info, kept
+
+    @staticmethod
+    def align(probs, C16, F16, force=None):
+        from .orientation import search
+        return search(probs, C16, F16, force=force)

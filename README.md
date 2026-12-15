@@ -24,7 +24,7 @@ Not in Git on purpose: `.env`, the checkpoint, all STL/PLY/OBJ scans, caches, `n
 | Folder | What |
 |---|---|
 | `frontend/` | React + TypeScript + Vite + Three.js (all screens S1–S13) |
-| `backend/` | FastAPI API (`app/api`), services, ORM (`app/domain`), Alembic migrations, Celery worker (`app/worker`), report (`app/report`) |
+| `backend/` | FastAPI API (`app/api`), services, ORM (`app/domain`), Alembic migrations, Celery worker (`app/pipeline`), report (`app/report`) |
 | `ai_engine/` | `dental_ai`: notebook pipeline (segmentation) + `analysis/` (gum line, margin, contacts, insertion, undercut); vendored upstream model code |
 | `models/` | put `epoch=35-step=21104.ckpt` here (not committed) |
 

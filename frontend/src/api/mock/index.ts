@@ -212,7 +212,7 @@ async function toCase(c: MockCase, withTeeth: boolean): Promise<Case> {
     ...sm, restoration: c.restoration, shade: c.shade, created_at: c.created_at,
     scans: c.scans.map(s => ({ ...s, download_url: scanUrl(s) })), jobs: jobsOf(c), teeth,
     target_match: teeth.length ? { matched, fdi: matched ? c.target_fdi : null } : null,
-    latest_design: st.status === 'queued' || st.status === 'processing' ? null : { design_id: `d-${c.case_id}`, version: c.margin_edit?.version ?? 1, status: 'draft', parent_id: null, created_at: c.created_at },
+    latest_design: st.status === 'queued' || st.status === 'processing' ? null : { design_id: `d-${c.case_id}`, version: c.margin_edit?.version ?? 1, status: 'designed', parent_id: null, created_at: c.created_at },
     target_confirmed: c.target_confirmed,
   }
 }

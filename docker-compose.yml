@@ -40,7 +40,7 @@ services:
     build: {context: ., dockerfile: backend/Dockerfile.worker}
     env_file: .env
     # CPU worker: geometry analysis only. Segmentation waits for a GPU worker (decided 2026-12-09).
-    command: celery -A app.worker.celery_app worker -Q cpu -c 2 --loglevel=INFO
+    command: celery -A app.pipeline.celery_app worker -Q cpu -c 2 --loglevel=INFO
     volumes: ["./models:/models:ro"]
     depends_on:
       postgres: {condition: service_healthy}
@@ -48,7 +48,7 @@ services:
   worker-gpu:
     profiles: ["gpu"]
     extends: {service: worker}
-    command: celery -A app.worker.celery_app worker -Q gpu -c 1 --loglevel=INFO
+    command: celery -A app.pipeline.celery_app worker -Q gpu -c 1 --loglevel=INFO
     deploy: {resources: {reservations: {devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]}}}
   # Opt-in for a PC without an NVIDIA GPU: segmentation on the CPU.
   # docker compose --profile cpu-seg up -d
@@ -61,7 +61,7 @@ services:
     build: !reset null
     image: dental-cad-poc-worker
     pull_policy: never
-    command: celery -A app.worker.celery_app worker -Q gpu -c 1 --loglevel=INFO
+    command: celery -A app.pipeline.celery_app worker -Q gpu -c 1 --loglevel=INFO
     environment: {TORCH_DEVICE: cpu, SEGMENTATION_TIMEOUT_S: "10800", SEGMENTATION_MODE: "${SEGMENTATION_MODE:-fast}"}
   frontend:
     build: {context: ./frontend}

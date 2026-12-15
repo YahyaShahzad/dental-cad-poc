@@ -120,7 +120,7 @@ def run(job_id: str) -> None:
             z.writestr("metadata.json", json.dumps(meta, indent=1))
         design = max(case.designs, key=lambda d: d.version) if case.designs else None
         if design is None:  # export_file needs a design (ERD); version 1 without margin
-            design = Design(case_id=case.case_id, version=1, status="draft")
+            design = Design(case_id=case.case_id, version=1, status="designed")
             db.add(design)
             db.flush()
         exp = ExportFile(design_id=design.design_id)

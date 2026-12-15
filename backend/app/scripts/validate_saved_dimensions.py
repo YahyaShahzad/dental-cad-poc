@@ -16,7 +16,7 @@ from ..db.session import session_factory
 from ..domain.models import Case
 from ..schemas.dimensions import DimensionInputs
 from ..services import dimensions_service
-from ..worker.dimensions_worker import _load_arch
+from ..pipeline.dimensions_worker import _load_arch
 
 METRICS = ("mesiodistal_width", "buccolingual_width", "visible_crown_height", "tooth_surface_area",
            "connected_component_count")

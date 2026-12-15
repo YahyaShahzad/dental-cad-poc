@@ -152,15 +152,65 @@ def test_users_and_roles(client):
     assert all(u["user_id"] != uid for u in client.get("/api/v1/admin/users").json())
     actions = [e["action"] for e in client.get("/api/v1/admin/audit").json()]
     assert "User New Person removed" in actions
+    from app.domain.models import User
+    with Session(create_engine(TEST_DB)) as s:  # User state machine: active -> removed
+        u = s.get(User, uuid.UUID(uid))
+        assert u.status == "removed" and u.active is False
+    assert client.post("/api/v1/auth/login", json={"email": "new@demo.lab", "password": "longenough"}).status_code == 401
+
+
+def test_user_and_lab_state_machines():
+    from app.domain.models import Design, InvalidTransition, Invitation, Lab, User
+    u = User(status="active")
+    u.remove()
+    assert u.status == "removed" and u.active is False
+    with pytest.raises(InvalidTransition):
+        u.move_to("active")
+    lab = Lab(status="pending")
+    lab.move_to("active"); lab.move_to("suspended"); lab.move_to("active")
+    with pytest.raises(InvalidTransition):
+        lab.move_to("pending")
+    d = Design(status="designed")
+    d.move_to("approved")
+    inv = Invitation(status="pending")
+    inv.move_to("pending"); inv.move_to("expired")
+    with pytest.raises(InvalidTransition):
+        inv.move_to("accepted")
 
 
 def test_stubs_return_not_in_poc(client):
     login(client, "admin@demo.lab")
     assert client.get("/api/v1/usage").json()["plan"] == "Starter"
     for method, path in [("post", "/api/v1/usage/plan"), ("post", "/api/v1/review/abc/approve"),
-                         ("put", f"/api/v1/designs/{uuid.uuid4()}/crown")]:
-        r = getattr(client, method)(path)
+                         ("put", f"/api/v1/designs/{uuid.uuid4()}/crown"),
+                         ("post", "/api/v1/admin/invitations"), ("delete", f"/api/v1/admin/invitations/{uuid.uuid4()}"),
+                         ("post", f"/api/v1/admin/invitations/{uuid.uuid4()}/resend")]:
+        kw = {"json": {"email": "x@demo.lab", "role": "lab_technician"}} if path.endswith("/invitations") else {}
+        r = getattr(client, method)(path, **kw)
         assert r.status_code == 501 and r.json()["error"]["code"] == "not_in_poc", path
+    # LabController and InvitationController (no sign-in needed, structure only)
+    client.post("/api/v1/auth/logout")
+    for path, body in [("/api/v1/labs/register", {"lab_name": "L", "admin_name": "A", "email": "a@l.b",
+                                                   "password": "longenough"}),
+                       ("/api/v1/labs/confirm", {"token": "t"}),
+                       ("/api/v1/invitations/t/accept", {"id_token": "x"})]:
+        r = client.post(path, json=body)
+        assert r.status_code == 501 and r.json()["error"]["code"] == "not_in_poc", path
+
+
+def test_crown_design_classes_are_structure_only():
+    from dental_ai.analysis.undercut import UndercutAnalyzer
+    from dental_ai.crown_design import (CementGapBuilder, ConstraintChecker, ContactAdjuster, CrownDesigner,
+                                        CrownGenerator, DimensionFitter, GeometryValidator, MeshRepairer,
+                                        NotInPocError, OcclusionAdjuster)
+    calls = [lambda: CrownDesigner().design(None, None, None), lambda: CrownGenerator().generate(None, None, None, None),
+             lambda: ConstraintChecker().check_thickness(None, None), lambda: CementGapBuilder(0.05).apply(None, None),
+             lambda: DimensionFitter().set_crown_height(None, None), lambda: ContactAdjuster().adjust_contacts(None, None),
+             lambda: OcclusionAdjuster().adjust_clearance(None, None), lambda: GeometryValidator().validate(None, None),
+             lambda: MeshRepairer().is_watertight(None), lambda: UndercutAnalyzer.block_out(None, None)]
+    for call in calls:
+        with pytest.raises(NotInPocError):
+            call()
 
 
 def test_retry_only_failed_jobs(client):

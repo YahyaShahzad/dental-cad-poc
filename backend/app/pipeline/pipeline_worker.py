@@ -326,3 +326,37 @@ def run_job(fn, job_id: str):
         log.error("job %s failed:\n%s", job_id, traceback.format_exc())
         fail(job_id, f"internal error: {type(e).__name__}: {e}"[:500])
     return None
+
+
+class PipelineWorker:
+    """PipelineWorker «control» of the class diagram: run, resume, runExport, fail.
+
+    Celery tasks (pipeline/tasks.py) call these steps; the stages themselves are the ai_engine classes
+    (Preprocessor, DilatedToothSegNet, FdiNumbering, MarginDetector, InsertionDirectionFinder, UndercutAnalyzer,
+    StlExporter) and, outside the POC, dental_ai.crown_design.CrownDesigner."""
+
+    @property
+    def model_version(self) -> str:
+        return get_model().version
+
+    @staticmethod
+    def run(job_id: str):
+        """Segmentation of one scan (parse + metadata, then the model)."""
+        if run_job(inspect_scan, job_id):
+            return run_job(segment, job_id)
+        return None
+
+    @staticmethod
+    def resume(job_ids: list[str]) -> None:
+        """After the target tooth is confirmed: margin, contacts, insertion, undercut, dimensions, report."""
+        from . import analysis_worker
+        analysis_worker.run_chain(job_ids)
+
+    @staticmethod
+    def run_export(job_id: str):
+        from . import export_worker
+        return run_job(export_worker.run, job_id)
+
+    @staticmethod
+    def fail(job_id: str, reason: str) -> None:
+        fail(job_id, reason)

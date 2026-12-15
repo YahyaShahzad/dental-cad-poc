@@ -3,3 +3,8 @@
 
 def check(db, lab_id) -> bool:
     return True
+
+
+class QuotaService:
+    """QuotaService «control» of the class diagram (stub: always allows)."""
+    check = staticmethod(check)

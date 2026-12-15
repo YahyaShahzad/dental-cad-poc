@@ -8,12 +8,12 @@ from celery import Celery
 from ..config import get_settings
 
 _s = get_settings()
-celery_app = Celery("dental_cad", broker=_s.redis_url, backend=_s.redis_url, include=["app.worker.tasks"])
+celery_app = Celery("dental_cad", broker=_s.redis_url, backend=_s.redis_url, include=["app.pipeline.tasks"])
 celery_app.conf.update(task_acks_late=True, worker_prefetch_multiplier=1, task_default_queue="cpu",
                        task_routes={"pipeline.segment": {"queue": "gpu"}},
                        broker_transport_options={"visibility_timeout": _s.broker_visibility_timeout_s},
                        result_backend_transport_options={"visibility_timeout": _s.broker_visibility_timeout_s})
-app = celery_app  # `celery -A app.worker.celery_app` finds `app`
+app = celery_app  # `celery -A app.pipeline.celery_app` finds `app`
 
 
 @celery_app.task(name="worker.ping")

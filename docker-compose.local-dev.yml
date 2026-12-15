@@ -140,12 +140,12 @@ services:
 
   worker:
     <<: *worker
-    command: [celery, -A, app.worker.celery_app, worker, -Q, cpu, -c, '1', --loglevel=INFO]
+    command: [celery, -A, app.pipeline.celery_app, worker, -Q, cpu, -c, '1', --loglevel=INFO]
 
   worker-cpu-seg:
     <<: *worker
     # The application routes segmentation to the queue named gpu, including CPU inference.
-    command: [celery, -A, app.worker.celery_app, worker, -Q, gpu, -c, '1', --loglevel=INFO]
+    command: [celery, -A, app.pipeline.celery_app, worker, -Q, gpu, -c, '1', --loglevel=INFO]
 
   frontend:
     <<: *isolated

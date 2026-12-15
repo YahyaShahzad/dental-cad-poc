@@ -16,6 +16,8 @@ import { LoginPage } from './pages/LoginPage'
 import { ReportPage } from './pages/ReportPage'
 import { WorkspaceLanding } from './pages/WorkspaceLanding'
 import { DentistReviewPage } from './pages/DentistReviewPage'
+import { RegisterLabPage } from './pages/RegisterLabPage'
+import { AcceptInvitationPage } from './pages/AcceptInvitationPage'
 import { WorkspacePage } from './workspace/WorkspacePage'
 
 function RequireAuth() {
@@ -38,6 +40,8 @@ function App() {
         <ToastProvider>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
+            <Route path="/register" element={<RegisterLabPage />} />
+            <Route path="/invitations/:token" element={<AcceptInvitationPage />} />
             <Route element={<RequireAuth />}>
               <Route element={<AppShell />}>
                 <Route path="/dashboard" element={<DashboardPage />} />

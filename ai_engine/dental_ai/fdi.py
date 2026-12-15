@@ -44,3 +44,21 @@ def neighbours(fdi: int) -> dict:
         mesial = {1: 21, 2: 11, 3: 41, 4: 31}[q]
     distal = q * 10 + n + 1 if n < 8 else None
     return {"mesial": mesial, "distal": distal}
+
+
+class FdiNumbering:
+    """FdiNumbering «control» of the class diagram: class index <-> FDI number (fixed mapping above), toRegions
+    (one row per numbered tooth: fdi, face_count, confidence) and matches (is the target tooth present?)."""
+    class_to_fdi = staticmethod(class_to_fdi)
+    fdi_to_class = staticmethod(fdi_to_class)
+    jaw_of_fdi = staticmethod(jaw_of_fdi)
+    neighbours = staticmethod(neighbours)
+
+    @staticmethod
+    def to_regions(V, F, labels, conf, jaw: str) -> list[dict]:
+        from .extraction import tooth_table
+        return tooth_table(V, F, labels, conf, jaw)
+
+    @staticmethod
+    def matches(regions, target_fdi: int) -> bool:
+        return any((r["fdi"] if isinstance(r, dict) else r.fdi) == target_fdi for r in regions)

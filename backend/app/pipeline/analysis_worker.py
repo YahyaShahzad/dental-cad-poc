@@ -146,8 +146,8 @@ def run_undercut(ctx: Context, opts: dict) -> dict:
 
 
 def run_report(ctx: Context | None, opts: dict, *, case: Case, db, job: Job) -> dict:
-    from ..report import generate
-    return generate.build_and_store(db, case, job)
+    from ..services import report_service
+    return report_service.build(db, case, job)
 
 
 MODULES = {"gumline": run_gumline, "margin": run_margin, "contacts": run_contacts, "insertion": run_insertion,
@@ -181,7 +181,7 @@ def _previous_results(case: Case, exclude: set) -> dict:
 
 def _new_design(db, case: Case, margin_values: dict, region_mesh, user_id=None, parent=None) -> Design:
     top = db.scalar(select(func.max(Design.version)).where(Design.case_id == case.case_id)) or 0
-    d = Design(case_id=case.case_id, version=top + 1, status="draft", parent_id=parent.design_id if parent else None)
+    d = Design(case_id=case.case_id, version=top + 1, status="designed", parent_id=parent.design_id if parent else None)
     db.add(d)
     db.flush()
     st = get_storage()

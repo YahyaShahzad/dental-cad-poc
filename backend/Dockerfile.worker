@@ -10,4 +10,4 @@ COPY ai_engine /srv/ai_engine
 COPY backend /srv/backend
 RUN pip install --no-cache-dir "/srv/backend[api,worker]" "/srv/ai_engine[analysis]"
 WORKDIR /srv/backend
-CMD ["celery", "-A", "app.worker.celery_app", "worker", "-Q", "cpu", "-c", "2"]
+CMD ["celery", "-A", "app.pipeline.celery_app", "worker", "-Q", "cpu", "-c", "2"]

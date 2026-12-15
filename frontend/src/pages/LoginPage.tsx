@@ -1,12 +1,13 @@
 import { useState } from 'react'
-import { Navigate, useNavigate } from 'react-router-dom'
+import { Link, Navigate, useNavigate } from 'react-router-dom'
 import { useSession } from '../app/session'
 import { API_MODE } from '../api'
 import { Alert, Button, Card, Field } from '../components/ui'
 import { homeOf } from '../components/layout/AppShell'
 import './pages.css'
 
-/** S12 LoginPage (not in the prototypes; designed in their style). No sign-up. */
+/** S12 LoginPage (not in the prototypes; designed in their style). Local password sign-in; the diagram's
+ *  identity-provider flow (startSignIn, receiveToken) is not part of the POC. */
 export function LoginPage() {
   const { login, user } = useSession()
   const nav = useNavigate()
@@ -29,6 +30,7 @@ export function LoginPage() {
           {error && <Alert kind="red">{error}</Alert>}
           <Button variant="primary" type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</Button>
         </form>
+        <p className="hint"><Link to="/register">Register a lab</Link> (not part of the POC)</p>
         {API_MODE === 'mock' && <p className="hint">Mock API: sign in as tech@demo.lab, admin@demo.lab or platform@demo.lab with any password.</p>}
       </Card>
     </div>

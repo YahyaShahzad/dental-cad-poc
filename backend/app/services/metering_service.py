@@ -25,3 +25,9 @@ def usage(db: Session, lab_id) -> dict:
             "period_start": start.date().isoformat(),
             "ratio": round(used / allowance, 3) if allowance else None,
             "warning": bool(allowance) and used / allowance >= 0.8}
+
+
+class MeteringService:
+    """MeteringService «control» of the class diagram."""
+    record_usage = staticmethod(record_once)
+    summary = staticmethod(usage)
